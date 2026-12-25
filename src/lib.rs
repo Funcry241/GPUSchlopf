@@ -209,8 +209,74 @@ impl Client {
         self.call([5, 0, 0, 0, 0, 0, 0, 0])
     }
 }
-type Message = (u64, Frame, mpsc::SyncSender<Frame>);
-fn peer(mut s: Stream, id: u64, epoch: u64, tx: mpsc::Sender<Message>) -> io::Result<()> {
+type Answer = mpsc::SyncSender<Frame>;
+type Shared = std::sync::Arc<std::sync::Mutex<Core>>;
+// Der Pipe-Thread bearbeitet die Nachricht unter exklusivem Zugriff.
+// Weder das Warten auf die Pipe noch NVML laufen unter dieser Sperre.
+struct Core {
+    book: ledger::Ledger,
+    map: MmapMut,
+    cards: Vec<Card>,
+    stamp: u64,
+    sampled: Option<std::time::Instant>,
+    pending: Vec<(u64, Frame, Answer)>,
+    sensor: mpsc::SyncSender<()>,
+    failed: bool,
+}
+impl Core {
+    fn dispatch(&mut self, id: u64, f: Frame) -> io::Result<Frame> {
+        let r = self.book.dispatch(id, f, &self.cards, self.stamp)?;
+        // Warm und resume ändern keines der veröffentlichten Felder.
+        if f[0] == 0 {
+            self.sampled = None
+        }
+        if matches!(f[0], 0 | 1 | 3) || (matches!(f[0], 2 | 5) && r[0] == 0) {
+            publish(&mut self.map, &self.cards, self.stamp, &self.book)
+        }
+        Ok(r)
+    }
+    fn request(&mut self, id: u64, f: Frame, ack: &Answer) -> io::Result<Option<Frame>> {
+        if self.failed {
+            return Err(io::Error::other("Dienst angehalten"));
+        }
+        let needs_sensor = matches!(f[0], 1 | 3)
+            || (f[0] == 2
+                && !self
+                    .sampled
+                    .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(250)));
+        if !needs_sensor {
+            return self.dispatch(id, f).map(Some);
+        }
+        if self.pending.is_empty() {
+            self.book.reap()?;
+            self.sensor.try_send(()).map_err(io::Error::other)?
+        }
+        self.pending.push((id, f, ack.clone()));
+        Ok(None)
+    }
+    fn measured(
+        &mut self,
+        stamp: u64,
+        start: std::time::Instant,
+        cards: Vec<Card>,
+    ) -> io::Result<()> {
+        if self.failed || cards.len() > 10 {
+            return Err(io::Error::other("Ungültige Dienstmessung"));
+        }
+        self.sampled = Some(start);
+        self.stamp = stamp;
+        self.cards = cards;
+        publish(&mut self.map, &self.cards, self.stamp, &self.book);
+        let mut batch = std::mem::take(&mut self.pending);
+        for (id, f, ack) in batch.drain(..) {
+            let reply = self.dispatch(id, f)?;
+            let _ = ack.try_send(reply);
+        }
+        self.pending = batch;
+        Ok(())
+    }
+}
+fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
     let h = read(&mut s)?;
     if h[..2] != [0, VERSION] {
         return Ok(());
@@ -218,15 +284,32 @@ fn peer(mut s: Stream, id: u64, epoch: u64, tx: mpsc::Sender<Message>) -> io::Re
     write(&mut s, [0, VERSION, epoch, id, 0, 0, 0, 0])?;
     let (ack, rx) = mpsc::sync_channel(1);
     while let Ok(f) = read(&mut s) {
-        if f[0] == 0 || tx.send((id, f, ack.clone())).is_err() {
+        if f[0] == 0 {
             break;
         }
-        let Ok(reply) = rx.recv() else { break };
+        let result = {
+            let mut c = core.lock().map_err(|_| io::Error::other("Planer"))?;
+            match c.request(id, f, &ack) {
+                Ok(answer) => answer,
+                Err(e) => {
+                    c.failed = true;
+                    let _ = c.sensor.try_send(());
+                    return Err(e);
+                }
+            }
+        };
+        let reply = match result {
+            Some(r) => r,
+            None => rx.recv().map_err(io::Error::other)?,
+        };
         if write(&mut s, reply).is_err() {
             break;
         }
     }
-    let _ = tx.send((id, [0; 8], ack));
+    let mut c = core.lock().map_err(|_| io::Error::other("Planer"))?;
+    if !c.failed {
+        c.dispatch(id, [0; 8])?;
+    }
     Ok(())
 }
 pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<()> {
@@ -267,65 +350,25 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
     }
 
     publish(&mut map, &cards, stamp, &book);
-    let (tx, rx) = mpsc::channel::<Message>();
-    let (ask, requests) = mpsc::sync_channel(1);
-    let wake = tx.clone();
-    let (give, data) = mpsc::sync_channel(1);
-    thread::spawn(move || {
-        let mut stamp = stamp;
-        let mut cards = cards;
-        let mut pending = Vec::new();
-        let mut sampled = std::time::Instant::now();
-        let mut valid = false;
-        for (id, f, ack) in rx {
-            if id == 0 {
-                let Ok((when, measure, started)) = data.recv() else {
-                    break;
-                };
-                stamp = when;
-                cards = measure;
-                sampled = started;
-                if cards.len() > 10 {
-                    break;
-                }
-                valid = true;
-            } else {
-                let fresh = valid && sampled.elapsed() < std::time::Duration::from_millis(250);
-                if matches!(f[0], 1 | 3) || (f[0] == 2 && !fresh) {
-                    if pending.is_empty() && (book.reap().is_err() || ask.send(()).is_err()) {
-                        break;
-                    }
-                    pending.push((id, f, ack));
-                    continue;
-                }
-                if f[0] == 0 {
-                    valid = false
-                }
-                let Ok(reply) = book.dispatch(id, f, &cards, stamp) else {
-                    break;
-                };
-                if !matches!(f[0], 6 | 8 | 9) {
-                    publish(&mut map, &cards, stamp, &book)
-                }
-                let _ = ack.send(reply);
-                continue;
-            }
-            for (p, q, answer) in pending.drain(..) {
-                let Ok(reply) = book.dispatch(p, q, &cards, stamp) else {
-                    return;
-                };
-                publish(&mut map, &cards, stamp, &book);
-                let _ = answer.send(reply);
-            }
-        }
-    });
+    let (sensor, requests) = mpsc::sync_channel(1);
+    let state = std::sync::Arc::new(std::sync::Mutex::new(Core {
+        sensor,
+        map,
+        book,
+        cards,
+        stamp,
+        sampled: None,
+        pending: Vec::new(),
+        failed: false,
+    }));
+    let shared = state.clone();
     fs::write(dir.join("adresse"), name)?;
     thread::spawn(move || {
         for (i, conn) in listener.incoming().enumerate() {
             if let Ok(s) = conn {
-                let tx = tx.clone();
+                let core = shared.clone();
                 thread::spawn(move || {
-                    let _ = peer(s, epoch.wrapping_add(i as u64), epoch, tx);
+                    let _ = peer(s, epoch.wrapping_add(i as u64), epoch, core);
                 });
             }
         }
@@ -333,9 +376,12 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
     for () in requests {
         let stamp = now();
         let start = std::time::Instant::now();
-        let (ignore, _) = mpsc::sync_channel(1);
-        if give.send((stamp, sense(), start)).is_err() || wake.send((0, [0; 8], ignore)).is_err() {
-            break;
+        let cards = sense();
+        let mut core = state.lock().map_err(|_| io::Error::other("Planer"))?;
+        if let Err(e) = core.measured(stamp, start, cards) {
+            core.failed = true;
+            core.pending.clear();
+            return Err(e);
         }
     }
     Err(io::Error::other("Planer beendet"))
@@ -359,4 +405,45 @@ fn konsistente_felder() {
     assert_eq!(a[0].load(SeqCst), 2);
     assert_eq!(a[5].load(SeqCst), 4000);
     fs::remove_dir_all(dir).unwrap();
+}
+#[test]
+fn sensor_blockiert_keine_buchung() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("core-{}-{}", std::process::id(), now()));
+    fs::create_dir(&dir)?;
+    let guard = ledger::acquire(&dir, 1)?;
+    let (sensor, requests) = mpsc::sync_channel(1);
+    let (ack, rx) = mpsc::sync_channel(1);
+    let card = Card {
+        bus: 1,
+        free: 7000,
+        total: 8192,
+        ..Default::default()
+    };
+    let mut core = Core {
+        sensor,
+        book: ledger::Ledger::open(&dir)?,
+        map: MmapMut::map_anon(SIZE)?,
+        cards: vec![card],
+        stamp: now(),
+        sampled: Some(std::time::Instant::now()),
+        pending: Vec::new(),
+        failed: false,
+    };
+    assert_eq!(
+        core.request(1, [2, 1, 1000, 1, 2000, 1000, 0, 0], &ack)?
+            .unwrap()[0],
+        0
+    );
+    assert!(core.request(2, [1, 0, 0, 0, 0, 0, 0, 0], &ack)?.is_none());
+    requests.try_recv().unwrap();
+    assert_eq!(
+        core.request(1, [5, 0, 0, 0, 0, 0, 0, 0], &ack)?.unwrap()[0],
+        0
+    );
+    assert_eq!(core.book.pending(1), 0);
+    core.measured(567, std::time::Instant::now(), vec![card])?;
+    assert_eq!(rx.try_recv().unwrap()[1], 567);
+    drop(core);
+    drop(guard);
+    fs::remove_dir_all(dir)
 }

@@ -1,4 +1,4 @@
-# GPUSchlopf r10
+# GPUSchlopf r11
 
 ## Lokaler GPU-Dienst
 
@@ -115,3 +115,13 @@ Für den simulierten Windows-Test ersetzt die CI ausschließlich in separaten
 Quellkopien beider Revisionen den Namen der Umgebungsvariable für das
 NVML-Ersatzverzeichnis. Der reguläre Build bleibt unverändert. Auf dem
 Zielrechner verwendet der Vergleich die echten Treiberpfade.
+
+## Zeitvergleich r10 und r11
+
+Im Repository unter Windows mit vollständiger Git-Historie ausführen.
+
+~~~powershell
+.\tools\latenz.cmd
+~~~
+
+Vier Messläufe je Revision in wechselnder Reihenfolge auf demselben Rechner. Der Befehl baut die Bibliothek aus r10 (248fbd5) und dem aktuellen Stand mit identischem Prüfprogramm und nativen Release-Einstellungen. Alle Prozesse laufen nacheinander. Die Probe simuliert zwei Karten. Gemessen werden 2.000 vollständige Zusagen mit bestätigter Freigabe und 800 Reaktivierungen eines geladenen Modells nach jeweils 11 ms Pause pro Revision. Das p99 wird aus allen Einzelmessungen je Revision berechnet. Pausen und die anschließende Rückmeldung warm() zählen nicht zur Reaktivierungszeit. Es werden keine Modelle geladen. Die Zahlen hängen auch vom Aufwecken der Windows-Threads ab.
