@@ -58,7 +58,7 @@ fn kind_haelt_platz_und_vorhandenes_kind_verhindert_zusage() {
         })
     });
     warten(|| fs::read(dir.join("adresse")).is_ok_and(|v| !v.is_empty()));
-    let c = Client::connect(&dir).unwrap();
+    let mut c = Client::connect(&dir).unwrap();
     for vorher in [false, true] {
         let mut p = Platz::anfragen(&d, &[20480]).unwrap();
         let mut server = start(&d, "server");
@@ -71,6 +71,7 @@ fn kind_haelt_platz_und_vorhandenes_kind_verhindert_zusage() {
         warten(|| d.join("lebt").exists());
         if vorher {
             assert_eq!(p.besitzer(server.id()), Err(Absage::Ungueltig));
+            assert!(c.modelldiagnose().unwrap().unwrap().contains("Kindprozess"));
         }
         server.kill().unwrap();
         server.wait().unwrap();

@@ -29,6 +29,9 @@ impl Platz {
         self.pid != 0 && prozess::lebt(self.pid, self.start)
     }
 }
+fn ablehnung(grund: u64) -> Frame {
+    [grund, 0, 0, 0, 0, 0, 0, 0]
+}
 const FALSCH: Frame = [1, 0, 0, 0, 0, 0, 0, 0];
 const BELEGT: Frame = [2, 0, 0, 0, 0, 0, 0, 0];
 const VORRANG: Frame = [4, 0, 0, 0, 0, 0, 0, 0];
@@ -281,13 +284,20 @@ impl Ledger {
                     || (p.pid != 0 && !self.leer(id))
                     || self.plaetze.values().any(|other| other.pid == pid)
                 {
-                    return Ok(FALSCH);
+                    return Ok(ablehnung(diagnose::KONFLIKT));
                 }
                 let Ok(Some(start)) = prozess::start(pid) else {
-                    return Ok(FALSCH);
+                    return Ok(ablehnung(diagnose::KEIN_PROZESS));
                 };
-                let Ok(job) = baum::Baum::neu(pid, start) else {
-                    return Ok(FALSCH);
+                let job = match baum::Baum::neu(pid, start) {
+                    Ok(job) => job,
+                    Err(e)
+                        if e.get_ref()
+                            .is_some_and(|inner| inner.is::<baum::KindAusserhalb>()) =>
+                    {
+                        return Ok(ablehnung(diagnose::KIND))
+                    }
+                    Err(_) => return Ok(ablehnung(diagnose::BAUM)),
                 };
                 self.baeume.insert(id, std::sync::Arc::new(job));
                 (p.pid, p.start) = (pid, start);
@@ -302,7 +312,7 @@ impl Ledger {
                     return Ok(FALSCH);
                 }
                 if p.modell != 0 || !p.lebt() {
-                    return Ok(FALSCH);
+                    return Ok(ablehnung(diagnose::INAKTIV));
                 }
                 // Ein nur bereitgehaltenes Modell rechnet nicht und sperrt niemanden.
                 let mut alt = self.items.values();

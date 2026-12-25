@@ -66,6 +66,12 @@ fn lauf_absturz_und_fehlender_dienst() {
     assert_eq!(p.karte, "GPU-12345678-1234-1234-1234-123456789abc");
     assert_eq!(p.wahl, 0);
     assert_eq!(p.rechnen(5, S(92), S(10)), Err(Absage::Ungueltig));
+    let mut bilanz = Client::connect(&dir).unwrap();
+    let meldung = bilanz.modelldiagnose().unwrap().unwrap();
+    assert!(meldung.contains("Bestätigte Speicherplätze 1"));
+    assert!(meldung.contains("0 Rechenzusagen"));
+    assert!(meldung.contains("kein aktiver Modellprozess"));
+    assert_eq!(bilanz.modelldiagnose().unwrap().unwrap(), meldung);
     let mut k = prozess();
     p.besitzer(k.id()).unwrap();
     assert_eq!(p.rechnen(5, S(92), S(10)), Ok(S(92)));

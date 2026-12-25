@@ -31,6 +31,7 @@ pub(super) struct Ledger {
     items: HashMap<u64, Lease>,
     plaetze: HashMap<u64, platz::Platz>,
     platzbuch: File,
+    diagnose: diagnose::Diagnose,
     baeume: HashMap<u64, std::sync::Arc<baum::Baum>>,
 }
 fn guard(dir: &Path, id: u64) -> PathBuf {
@@ -159,6 +160,7 @@ impl Ledger {
             budget: budget::Budget::open(dir)?,
             plaetze,
             platzbuch,
+            diagnose: Default::default(),
             baeume: Default::default(),
         })
         .and_then(Self::platz_nachholen)
@@ -241,7 +243,18 @@ impl Ledger {
         let [op, bus, size, model, headroom, _, _, _] = f;
         let denied = [1; 8];
         if matches!(op, 10..=14) || (op == 0 && self.plaetze.contains_key(&id)) {
-            return self.platz(id, f, cards, stamp);
+            let mut r = self.platz(id, f, cards, stamp)?;
+            if matches!(op, 10..=13) {
+                self.diagnose.buchen(op, r[0]);
+                // Interne Details ausschließlich lokal über die Bilanz ausgeben.
+                if r[0] > 4 {
+                    r[0] = 1;
+                }
+            }
+            return Ok(r);
+        }
+        if op == 16 {
+            return Ok(self.diagnose.stand());
         }
         if op == 15 {
             return Ok(if bus != 0 && cards.iter().any(|c| c.bus == bus) {
@@ -747,5 +760,35 @@ fn verwaiste_zusage_ohne_sperrdatei() -> io::Result<()> {
     book.reap()?;
     assert_eq!(book.pending(1), 0);
     drop(book);
+    fs::remove_dir_all(dir)
+}
+
+#[test]
+fn diagnose_ohne_treiber_und_ohne_geaenderte_absage() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("diagnose-{}-{}", std::process::id(), now()));
+    fs::create_dir(&dir)?;
+    let mut b = Ledger::open(&dir)?;
+    let k = [Card {
+        bus: 1,
+        uuid: 3,
+        total: 8192,
+        free: 7000,
+        ..Default::default()
+    }];
+    let lesen = [16, 0, 0, 0, 0, 0, 0, 0];
+    assert_eq!(b.dispatch(2, lesen, &[], 1)?, [0; 8]);
+    assert_eq!(b.dispatch(1, [10, 0, 1024, 0, 0, 0, 0, 0], &k, 1)?[0], 0);
+    assert_eq!(
+        b.dispatch(1, [12, 5, 30000, 30000, 0, 0, 0, 0], &k, 2)?,
+        [1, 0, 0, 0, 0, 0, 0, 0]
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            b.dispatch(2, lesen, &[], 3)?,
+            [0, 1, 0, 0, 0, 1, 12, diagnose::INAKTIV]
+        );
+    }
+    assert_eq!(b.pending(1), 1024);
+    drop(b);
     fs::remove_dir_all(dir)
 }
