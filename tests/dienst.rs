@@ -26,9 +26,14 @@ fn gemeinsames_lagebild() {
         thread::sleep(Duration::from_millis(10));
     }
     let mut a = Client::connect(&dir).unwrap();
-    let b = Client::connect(&dir).unwrap();
+    let mut b = Client::connect(&dir).unwrap();
     assert_eq!(a.snapshot().unwrap()[4], 6999);
     assert_eq!(a.refresh().unwrap()[0], 0);
     assert_eq!(b.snapshot().unwrap()[4], 6998);
+    assert_eq!(a.reserve(1, 4000, 42, 5000).unwrap()[0], 0);
+    assert_ne!(b.reserve(1, 4000, 43, 5000).unwrap()[0], 0);
+    assert_eq!(a.release().unwrap()[0], 0);
+    assert_eq!(b.reserve(1, 4000, 43, 5000).unwrap()[0], 0);
+    b.release().unwrap();
     assert!(serve(dir.clone(), Vec::new).is_err());
 }

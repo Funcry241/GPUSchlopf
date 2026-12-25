@@ -1,0 +1,207 @@
+use super::*;
+use std::collections::HashMap;
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum State {
+    Promised,
+    Occupied,
+    Warm,
+    Orphan,
+}
+struct Lease {
+    bus: u64,
+    size: u64,
+    baseline: u64,
+    state: State,
+    model: u64,
+}
+pub(super) struct Ledger {
+    dir: PathBuf,
+    items: HashMap<u64, Lease>,
+}
+fn guard(dir: &Path, id: u64) -> PathBuf {
+    dir.join(format!("client-{id}"))
+}
+pub(super) fn acquire(dir: &Path, id: u64) -> io::Result<File> {
+    let f = File::options()
+        .create_new(true)
+        .write(true)
+        .open(guard(dir, id))?;
+    f.try_lock().map_err(io::Error::other)?;
+    Ok(f)
+}
+fn locked(dir: &Path, id: u64) -> io::Result<bool> {
+    let f = File::options().write(true).open(guard(dir, id))?;
+    match f.try_lock() {
+        Ok(()) => Ok(false),
+        Err(fs::TryLockError::WouldBlock) => Ok(true),
+        Err(fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+impl Ledger {
+    pub fn open(dir: &Path) -> io::Result<Self> {
+        let mut items = HashMap::new();
+        for f in fs::read_dir(dir)? {
+            let f = f?;
+            let name = f.file_name();
+            if let Some(key) = name.to_string_lossy().strip_prefix("zusage-") {
+                let id = key.parse().map_err(io::Error::other)?;
+                let text = fs::read_to_string(f.path())?;
+                let fields = text
+                    .split_whitespace()
+                    .map(str::parse::<u64>)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(io::Error::other)?;
+                let [bus, size, baseline, model] = fields[..] else {
+                    return Err(io::Error::other("Zusage beschädigt"));
+                };
+                items.insert(
+                    id,
+                    Lease {
+                        bus,
+                        size,
+                        baseline,
+                        model,
+                        state: State::Orphan,
+                    },
+                );
+            }
+        }
+        Ok(Self {
+            dir: dir.into(),
+            items,
+        })
+    }
+    fn path(&self, id: u64) -> PathBuf {
+        self.dir.join(format!("zusage-{id}"))
+    }
+    fn remove(&mut self, id: u64) -> io::Result<()> {
+        fs::remove_file(self.path(id))?;
+        self.items.remove(&id);
+        Ok(())
+    }
+    pub fn pending(&self, bus: u64) -> u64 {
+        self.items
+            .values()
+            .filter(|l| l.bus == bus && matches!(l.state, State::Promised | State::Orphan))
+            .fold(0u64, |s, l| s.saturating_add(l.size))
+    }
+    pub fn reconcile(&mut self, cards: &[Card]) -> io::Result<()> {
+        let mut done = Vec::new();
+        for (&id, l) in &self.items {
+            if l.state == State::Orphan
+                && !locked(&self.dir, id)?
+                && cards.iter().any(|c| c.bus == l.bus && c.free >= l.baseline)
+            {
+                done.push(id)
+            }
+        }
+        for id in done {
+            self.remove(id)?;
+            let _ = fs::remove_file(guard(&self.dir, id));
+        }
+        Ok(())
+    }
+    pub fn handle(&mut self, id: u64, f: Frame, cards: &[Card], stamp: u64) -> io::Result<Frame> {
+        let [op, bus, size, model, headroom, _, _, _] = f;
+        let denied = [1; 8];
+        if op == 0 {
+            if let Some(l) = self.items.get_mut(&id) {
+                l.state = State::Orphan
+            }
+            return Ok([0; 8]);
+        }
+        if op == 1 {
+            return Ok([0, stamp, cards.len() as u64, 0, 0, 0, 0, 0]);
+        }
+        if op == 2 {
+            if size == 0
+                || model == 0
+                || size > headroom
+                || self.items.contains_key(&id)
+                || !locked(&self.dir, id)?
+            {
+                return Ok(denied);
+            }
+            let Some(c) = cards.iter().find(|c| {
+                c.bus != 0
+                    && c.bus == bus
+                    && c.free
+                        .saturating_sub(self.pending(bus))
+                        .saturating_sub(if c.display { 1024 } else { 256 })
+                        >= size
+            }) else {
+                return Ok(denied);
+            };
+            let mut file = File::create_new(self.path(id))?;
+            writeln!(file, "{bus} {size} {} {model}", c.free)?;
+            self.items.insert(
+                id,
+                Lease {
+                    bus,
+                    size,
+                    baseline: c.free,
+                    state: State::Promised,
+                    model,
+                },
+            );
+            return Ok([0, bus, size, model, 0, 0, 0, 0]);
+        }
+        let Some(l) = self.items.get_mut(&id) else {
+            return Ok(denied);
+        };
+        let info = [0, l.bus, l.size, l.model, 0, 0, 0, 0];
+        match op {
+            3 if l.state == State::Warm
+                || cards.iter().any(|c| {
+                    c.bus == l.bus && c.total > 0 && c.free <= l.baseline.saturating_sub(l.size)
+                }) =>
+            {
+                l.state = State::Occupied
+            }
+            4 if l.state == State::Occupied => l.state = State::Warm,
+            5 => self.remove(id)?,
+            _ => return Ok(denied),
+        }
+        Ok(info)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn absturz_und_neustart() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("buch-{}-{}", std::process::id(), now()));
+        fs::create_dir(&dir)?;
+        let a = acquire(&dir, 1)?;
+        let b = acquire(&dir, 2)?;
+        let mut book = Ledger::open(&dir)?;
+        let mut cards = [Card {
+            bus: 1,
+            free: 7000,
+            total: 8192,
+            ..Default::default()
+        }];
+        let f = [2, 1, 4000, 42, 5000, 100, 0, 0];
+        assert_eq!(book.handle(1, f, &cards, 1)?[0], 0);
+        assert_ne!(book.handle(2, f, &cards, 1)?[0], 0);
+        cards[0].free = 3000;
+        for op in [3, 4] {
+            let mut q = [0; 8];
+            q[0] = op;
+            assert_eq!(book.handle(1, q, &cards, 1)?[0], 0)
+        }
+        assert_eq!(book.pending(1), 0);
+        drop(book);
+        let mut book = Ledger::open(&dir)?;
+        book.reconcile(&cards)?;
+        assert_eq!(book.pending(1), 4000);
+        drop(a);
+        book.reconcile(&cards)?;
+        assert_eq!(book.pending(1), 4000);
+        cards[0].free = 7000;
+        book.reconcile(&cards)?;
+        assert_eq!(book.pending(1), 0);
+        drop(b);
+        fs::remove_dir_all(dir)
+    }
+}

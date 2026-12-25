@@ -1,4 +1,5 @@
 //! Lokale Steuerleitung. Alle Größen in MiB, Zeiten in ms.
+mod ledger;
 use interprocess::local_socket::{prelude::*, GenericNamespaced, ListenerOptions, Stream};
 use memmap2::{Mmap, MmapMut};
 use std::{
@@ -38,7 +39,7 @@ pub struct Card {
     pub display: bool,
 }
 pub type Frame = [u64; 8];
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 fn read(s: &mut Stream) -> io::Result<Frame> {
     let mut b = [0; 64];
     s.read_exact(&mut b)?;
@@ -60,16 +61,20 @@ fn words(m: &[u8]) -> &[AtomicU64; 64] {
     // Zugriffe auf vollständige u64, kein Kürzen oder Ersetzen im Betrieb.
     unsafe { &*m.as_ptr().cast::<[AtomicU64; 64]>() }
 }
-fn publish(m: &mut MmapMut, cards: &[Card], stamp: u64) {
+fn publish(m: &mut MmapMut, cards: &[Card], stamp: u64, book: &ledger::Ledger) {
     let a = words(m);
     a[0].fetch_add(1, SeqCst);
     a[1].store(stamp, SeqCst);
     a[2].store(cards.len() as u64, SeqCst);
     for (c, row) in cards.iter().zip(a[3..].as_chunks::<6>().0) {
-        for (p, x) in row
-            .iter()
-            .zip([c.bus, c.total, c.free, c.load, c.display as u64, 0])
-        {
+        for (p, x) in row.iter().zip([
+            c.bus,
+            c.total,
+            c.free,
+            c.load,
+            c.display as u64,
+            book.pending(c.bus),
+        ]) {
             p.store(x, SeqCst);
         }
     }
@@ -78,6 +83,9 @@ fn publish(m: &mut MmapMut, cards: &[Card], stamp: u64) {
 pub struct Client {
     stream: Stream,
     map: Mmap,
+    guard: Option<File>,
+    path: PathBuf,
+    active: bool,
 }
 impl Client {
     pub fn connect(dir: &Path) -> io::Result<Self> {
@@ -94,7 +102,13 @@ impl Client {
         }
         // Datei mit fester Länge pro Dienstgeneration, nur lesend geöffnet.
         let map = unsafe { Mmap::map(&file)? };
-        Ok(Self { stream, map })
+        Ok(Self {
+            stream,
+            map,
+            guard: Some(ledger::acquire(dir, reply[3])?),
+            path: dir.join(format!("client-{}", reply[3])),
+            active: false,
+        })
     }
     /// Messzeit, Anzahl, dann je sechs Worte PCI, gesamt, frei, Last, Anzeige, vorgemerkt.
     pub fn snapshot(&self) -> Option<[u64; 63]> {
@@ -111,12 +125,47 @@ impl Client {
         }
         None
     }
-    pub fn call(&mut self, frame: Frame) -> io::Result<Frame> {
+    fn call(&mut self, frame: Frame) -> io::Result<Frame> {
+        let before = self.active;
+        if frame[0] == 2 {
+            self.active = true
+        }
         write(&mut self.stream, frame)?;
-        read(&mut self.stream)
+        let r = read(&mut self.stream)?;
+        if frame[0] == 2 {
+            self.active = before || r[0] == 0
+        }
+        if frame[0] == 5 && r[0] == 0 {
+            self.active = false
+        }
+        Ok(r)
     }
     pub fn refresh(&mut self) -> io::Result<Frame> {
         self.call([1, 0, 0, 0, 0, 0, 0, 0])
+    }
+}
+impl Drop for Client {
+    fn drop(&mut self) {
+        if self.active {
+            std::mem::forget(self.guard.take());
+        } else {
+            drop(self.guard.take());
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+impl Client {
+    pub fn reserve(&mut self, bus: u64, mib: u64, model: u64, headroom: u64) -> io::Result<Frame> {
+        self.call([2, bus, mib, model, headroom, 1000, 0, 0])
+    }
+    pub fn occupied(&mut self) -> io::Result<Frame> {
+        self.call([3, 0, 0, 0, 0, 0, 0, 0])
+    }
+    pub fn warm(&mut self) -> io::Result<Frame> {
+        self.call([4, 0, 0, 0, 0, 0, 0, 0])
+    }
+    pub fn release(&mut self) -> io::Result<Frame> {
+        self.call([5, 0, 0, 0, 0, 0, 0, 0])
     }
 }
 type Message = (u64, Frame, mpsc::SyncSender<Frame>);
@@ -125,7 +174,7 @@ fn peer(mut s: Stream, id: u64, epoch: u64, tx: mpsc::Sender<Message>) -> io::Re
     if h[..2] != [0, VERSION] {
         return Ok(());
     }
-    write(&mut s, [0, VERSION, epoch, 0, 0, 0, 0, 0])?;
+    write(&mut s, [0, VERSION, epoch, id, 0, 0, 0, 0])?;
     let (ack, rx) = mpsc::sync_channel(1);
     while let Ok(f) = read(&mut s) {
         if f[0] == 0 || tx.send((id, f, ack.clone())).is_err() {
@@ -173,35 +222,31 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
     if cards.len() > 10 || cards.is_empty() {
         return Err(io::Error::other("1 bis 10 Karten erwartet"));
     }
-    publish(&mut map, &cards, stamp);
+    let mut book = ledger::Ledger::open(&dir)?;
+    book.reconcile(&cards)?;
+    publish(&mut map, &cards, stamp, &book);
     let (tx, rx) = mpsc::channel::<Message>();
     let (ask, requests) = mpsc::sync_channel(1);
     let (give, data) = mpsc::sync_channel(1);
     thread::spawn(move || {
         let mut stamp = stamp;
         let mut cards = cards;
-        for (_id, f, ack) in rx {
-            if f[0] == 0 {
-                continue;
-            }
-            if f[0] == 1 {
+        for (id, f, ack) in rx {
+            if (1..=3).contains(&f[0]) {
                 if ask.send(()).is_err() {
                     break;
                 }
                 let Ok(pair) = data.recv() else { break };
                 (stamp, cards) = pair;
-                publish(&mut map, &cards, stamp);
+                if book.reconcile(&cards).is_err() {
+                    break;
+                }
             }
-            let _ = ack.send([
-                u64::from(f[0] != 1),
-                stamp,
-                cards.len() as u64,
-                0,
-                0,
-                0,
-                0,
-                0,
-            ]);
+            let Ok(reply) = book.handle(id, f, &cards, stamp) else {
+                break;
+            };
+            publish(&mut map, &cards, stamp, &book);
+            let _ = ack.send(reply);
         }
     });
     fs::write(dir.join("adresse"), name)?;
@@ -210,7 +255,7 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
             if let Ok(s) = conn {
                 let tx = tx.clone();
                 thread::spawn(move || {
-                    let _ = peer(s, i as u64 + 1, epoch, tx);
+                    let _ = peer(s, epoch.wrapping_add(i as u64), epoch, tx);
                 });
             }
         }
@@ -234,6 +279,7 @@ fn konsistente_felder() {
             ..Default::default()
         }],
         123,
+        &ledger::Ledger::open(&std::env::temp_dir()).unwrap(),
     );
     let a = words(&m);
     assert_eq!(a[0].load(SeqCst), 2);
