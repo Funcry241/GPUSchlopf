@@ -1,8 +1,10 @@
 # GPUSchlopf r16
 
-[Probelauf](LIESMICH.txt) · r15 enthält ausschließlich Quellcode, Buildskripte und Dokumentation. Dienst starten.cmd baut vor dem Start lokal im optimierten Release-Profil.
+[Probelauf](LIESMICH.txt) · r16 enthält ausschließlich Quellcode, Buildskripte und Dokumentation. Dienst starten.cmd baut vor dem Start lokal im optimierten Release-Profil.
 
 Vor dem Wechsel alle Modellprozesse regulär beenden. [Kühlpause, Zusatzzeit und Wiederanlauf](DIENST.md) beachten.
+
+`Papierlauf.cmd` prüft den vereinbarten DepotSchlopf-Stand für eine einzelne Papieranalyse und zeigt die Kartenbilanz vor und nach dem Test. Einen laufenden r16-Dienst offen lassen. Vorher den bisherigen DepotSchlopf-Dienst regulär schließen. [Voraussetzungen und Auswertung](LIESMICH.txt).
 
 ## Kartenbilanz ab r14
 

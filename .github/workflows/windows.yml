@@ -20,6 +20,7 @@ jobs:
           fetch-depth: 0
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: rustup override set stable
+      - run: python -X utf8 tests/mock/papierstart.py
       - run: rustc -vV
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings

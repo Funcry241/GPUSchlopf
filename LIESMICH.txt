@@ -1,33 +1,34 @@
-GPUSchlopf r15 – Probelauf unter Windows x64
+GPUSchlopf r16 – Einzeltest unter Windows x64
 
-Dieses Paket enthält Quellcode. Die EXE entsteht ausschließlich lokal auf
-dem Zielrechner. Rust Stable für MSVC und die C++-Buildtools mit Windows SDK
-müssen installiert sein. Beim ersten Bau benötigt Cargo die Abhängigkeiten.
+Nur Quellcode. Git, Rust Stable für MSVC und die C++-Buildtools mit
+Windows SDK müssen installiert sein. Der Bau erfolgt lokal.
+Falls GPUSchlopf r16 (03d65d3) läuft, das Fenster offen lassen.
+Sonst im Repository Dienst starten.cmd öffnen.
 
-Vor dem Test
-Spechts Prüfung abwarten. Die DepotSchlopf-Version mit der Anbindung aus
-PR 799 muss zusammengeführt und installiert sein. Bei laufendem älterem
-Dienst zuerst DepotSchlopf und seine Modelle normal beenden, dann den
-alten Dienst mit Strg+C stoppen. Alle anderen Arbeiten speichern.
-Eine Papieranalyse ohne Echtgeldhandel verwenden.
+Papierlauf.cmd im selben Ordner startet den mit Satzmaus in Beitrag 34
+abgestimmten Einzeltest. DepotSchlopf vorher regulär schließen, auch
+den Dienst. Andere GPU-Aufträge beenden. Nur Papiergeld verwenden.
+Der Starter legt bei jedem Versuch einen neuen Ordner unter
+%LOCALAPPDATA%\GPUSchlopf-Test an. Er holt DepotSchlopf PR 799 und
+prüft c4f32402ec8cbe95fc2f4589ec2e1ad8baa44c3d vor dem Auschecken.
+Bei geändertem Kopf abbrechen und neu abstimmen. Der Testordner
+übernimmt keine Daten aus Deiner vorhandenen Installation.
+Git-Zugriff auf DepotSchlopf und Platz für einen lokalen Build sind nötig.
 
-1. Quellarchiv vollständig in einen eigenen Ordner entpacken. Die Datei
-   .cargo\config.toml muss enthalten sein. "Dienst starten.cmd" öffnen.
-   Das Skript baut mit dem nativen Release-Profil und startet den Dienst.
-   Das Fenster offen lassen.
-2. DepotSchlopf starten und eine lokale Analyse abwarten. Bis zu ihrem
-   nächsten regulären Start können 30 Minuten vergehen.
-3. "Bilanz anzeigen.cmd" im selben Ordner öffnen. Für die verwendete
-   PCI-Karte müssen mehr als null Zusagen stehen. Karte und Wert notieren.
-4. Während einer laufenden lokalen Papieranalyse Windows neu starten.
-5. Nach dem Anmelden im selben Ordner die Schritte 1 bis 3 wiederholen.
-   Die Zähler beginnen mit jedem Dienststart neu. Eine neue Zusage für
-   dieselbe Karte und ein fertiges Analyseergebnis bestätigen den Probelauf.
+1. Vorher die Zusagen je PCI-Karte im Starter notieren.
+2. In der Schaltwarte den laufenden Stand c4f3240 und Papiergeld prüfen.
+   Bei anderem Stand abbrechen. Kein Update von main übernehmen.
+3. Eine lokale Modellanalyse ausführen. Die fertige Antwort prüfen.
+   Erst dann im Starter eine Taste drücken. Die zweite Bilanz erscheint.
+4. Eine gestiegene Zahl von Zusagen und die fertige Antwort getrennt
+   festhalten. Ohne Zuwachs ist der Dienstweg unbelegt. Bei fehlerhaftem
+   Verbindungsgruß kann PR 799 lokal weiterrechnen. Die Bilanz ordnet
+   keine einzelne Antwort einem bestimmten Auftrag zu. Bei Neustart des
+   GPU-Dienstes sind die Zähler nicht vergleichbar.
 
-Wenn möglich, die Schritte 4 und 5 mit Herunterfahren und Einschalten
-wiederholen, um den Windows-Schnellstart getrennt zu prüfen.
+Kein Paralleltest, kein Merge und kein Neustart während dieses Tests.
+Anschließend DepotSchlopf im Testordner regulär beenden. Der Ordner
+bleibt samt lokalen Daten erhalten. Zum bisherigen Betrieb den gewohnten
+DepotSchlopf-Ordner verwenden.
 
-Bei Fehlern Schritt, Uhrzeit, Startreihenfolge, Dienstmeldung und Bilanz
-notieren. Keine Daten im GPUSchlopf-Datenordner löschen. Für die Rückkehr
-zum bisherigen Betrieb DepotSchlopf und die Modelle normal schließen,
-GPUSchlopf mit Strg+C beenden und DepotSchlopf ohne Dienst starten.
+Für spätere, getrennte Neustarttests siehe DIENST.md.
