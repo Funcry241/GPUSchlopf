@@ -435,7 +435,9 @@ impl Ledger {
                 l.state = State::Occupied;
             }
             5 => {
-                if l.state != State::Warm {
+                if l.state == State::Warm {
+                    self.budget.flush_pause()?
+                } else {
                     self.budget.stop(l.model, stamp)?
                 }
                 self.times.record(l.model, l.bus, l.count, f[5]);

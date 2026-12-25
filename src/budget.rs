@@ -34,6 +34,7 @@ impl History {
 pub struct Budget {
     history: HashMap<u64, History>,
     log: File,
+    kurz: Option<(u64, u64, u64)>,
     pub origin: u64,
 }
 impl Budget {
@@ -43,6 +44,7 @@ impl Budget {
         let mut b = Self {
             history: HashMap::new(),
             log,
+            kurz: None,
             origin: 0,
         };
         let bytes = fs::read(&path)?;
@@ -117,7 +119,14 @@ impl Budget {
                 && (bonus || h.used(end.saturating_sub(WINDOW)) <= LIMIT - d)
         })
     }
+    pub fn flush_pause(&mut self) -> io::Result<()> {
+        if let Some((m, a, b)) = self.kurz.take() {
+            self.log.write_all(format!("{m} {a} {b}\n").as_bytes())?;
+        }
+        Ok(())
+    }
     pub fn stop(&mut self, model: u64, t: u64) -> io::Result<()> {
+        self.flush_pause()?;
         if let Some((_, end, _)) = self.history.get_mut(&model).and_then(|h| h.0.back_mut()) {
             if t > *end {
                 self.log.write_all(format!("+ {model} {t}\n").as_bytes())?;
@@ -128,12 +137,23 @@ impl Budget {
         Ok(())
     }
     pub fn pause(&mut self, m: u64, t: u64) -> io::Result<()> {
-        let &(start, _, _) = self
+        self.flush_pause()?;
+        let v = self
             .history
-            .get(&m)
-            .and_then(|h| h.0.back())
+            .get_mut(&m)
+            .and_then(|h| h.0.back_mut())
             .ok_or_else(|| io::Error::other("Buchung fehlt"))?;
-        self.close(m, start, t.max(start + 1))
+        let end = t.max(v.0 + 1);
+        if end > v.1 {
+            return self.stop(m, end);
+        }
+        // Nur eine Verkürzung darf auf die nächste Buchung warten.
+        // Bei Abbruch bleibt damit höchstens das volle Fenster berechnet.
+        if end < v.1 {
+            v.1 = end;
+            self.kurz = Some((m, v.0, end));
+        }
+        Ok(())
     }
     #[cfg(test)]
     pub fn charge(&mut self, m: u64, t: u64, d: u64) -> io::Result<u64> {
@@ -144,9 +164,12 @@ impl Budget {
             return Err(io::Error::other("Zeitbudget"));
         }
         let end = t + d;
-        self.log
-            .write_all(format!("{}{m} {t} {end}\n", if bonus { "* " } else { "" }).as_bytes())?;
-
+        let marker = if bonus { "* " } else { "" };
+        let eintrag = match self.kurz.take() {
+            Some((alt, a, b)) => format!("{alt} {a} {b}\n{marker}{m} {t} {end}\n"),
+            None => format!("{marker}{m} {t} {end}\n"),
+        };
+        self.log.write_all(eintrag.as_bytes())?;
         let h = self.history.entry(m).or_default();
         h.push(t, end);
         Ok(end)
@@ -227,4 +250,20 @@ fn abgebrochener_nachtrag() -> io::Result<()> {
     assert_eq!(b.origin, 200102);
     drop(b);
     fs::remove_dir_all(dir)
+}
+
+#[test]
+fn warme_verkuerzung_und_wiederanlauf() -> io::Result<()> {
+    let d = std::env::temp_dir().join(format!("kurz-{}-{}", std::process::id(), now()));
+    fs::create_dir(&d)?;
+    let mut b = Budget::open(&d)?;
+    b.charge(1, 1, 180000)?;
+    b.pause(1, 2)?;
+    assert!(!Budget::open(&d)?.fits(1, 2, 1));
+    b.charge(1, 2, 10)?;
+    drop(b);
+    let b = Budget::open(&d)?;
+    assert_eq!(b.rest(1, 12, LIMIT), LIMIT - 11);
+    drop(b);
+    fs::remove_dir_all(d)
 }

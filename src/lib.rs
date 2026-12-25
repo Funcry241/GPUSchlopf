@@ -224,6 +224,7 @@ struct Core {
     map: MmapMut,
     cards: Vec<Card>,
     stamp: u64,
+    voraus: bool,
     sampled: Option<std::time::Instant>,
     pending: Vec<(u64, Frame, Answer)>,
     sensor: mpsc::SyncSender<()>,
@@ -245,6 +246,22 @@ impl Core {
         if self.failed {
             return Err(io::Error::other("Dienst angehalten"));
         }
+        // Am Ende eines Schritts einmal vorziehen. Kein Timer und kein
+        // weiterer Treiberaufruf ohne neue Arbeit.
+        if matches!(f[0], 4 | 13) {
+            let r = self.dispatch(id, f)?;
+            if r[0] == 0
+                && !self.voraus
+                && self.pending.is_empty()
+                && self
+                    .sampled
+                    .is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(210))
+            {
+                self.sensor.try_send(()).map_err(io::Error::other)?;
+                self.voraus = true;
+            }
+            return Ok(Some(r));
+        }
         let needs_sensor = matches!(f[0], 1 | 3)
             || (matches!(f[0], 2 | 7 | 10 | 12)
                 && !self
@@ -255,7 +272,9 @@ impl Core {
         }
         if self.pending.is_empty() {
             self.book.reap()?;
-            self.sensor.try_send(()).map_err(io::Error::other)?
+            if !self.voraus {
+                self.sensor.try_send(()).map_err(io::Error::other)?
+            }
         }
         self.pending.push((id, f, ack.clone()));
         Ok(None)
@@ -268,6 +287,17 @@ impl Core {
     ) -> io::Result<()> {
         if self.failed || cards.len() > 10 {
             return Err(io::Error::other("Ungültige Dienstmessung"));
+        }
+        // Eine inzwischen angeforderte frische Messung hat ihren eigenen
+        // Auftrag. Ein vor dem Abmelden begonnenes Ergebnis ist ungültig.
+        if std::mem::take(&mut self.voraus) {
+            if !self.pending.is_empty() {
+                self.sensor.try_send(()).map_err(io::Error::other)?;
+                return Ok(());
+            }
+            if self.sampled.is_none() {
+                return Ok(());
+            }
         }
         self.sampled = Some(start);
         self.stamp = stamp;
@@ -393,6 +423,7 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
         book,
         cards,
         stamp,
+        voraus: false,
         sampled: None,
         pending: Vec::new(),
         failed: false,
@@ -464,6 +495,7 @@ fn sensor_blockiert_keine_buchung() -> io::Result<()> {
         map: MmapMut::map_anon(SIZE)?,
         cards: vec![card],
         stamp: now(),
+        voraus: false,
         sampled: Some(std::time::Instant::now()),
         pending: Vec::new(),
         failed: false,
@@ -492,4 +524,48 @@ fn version_begrenzt_aufrufe() {
         assert_eq!(erlaubt(3, op), (1..=9).contains(&op));
         assert_eq!(erlaubt(4, op), (10..=13).contains(&op));
     }
+}
+
+#[test]
+fn vorabmessung_ersetzt_keine_frische_abfrage() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("voraus-{}-{}", std::process::id(), now()));
+    fs::create_dir(&dir)?;
+    let guard = ledger::acquire(&dir, 1)?;
+    let (sensor, requests) = mpsc::sync_channel(1);
+    let (ack, rx) = mpsc::sync_channel(1);
+    let card = Card {
+        bus: 1,
+        free: 7000,
+        total: 8192,
+        ..Default::default()
+    };
+    let mut core = Core {
+        sensor,
+        book: ledger::Ledger::open(&dir)?,
+        map: MmapMut::map_anon(SIZE)?,
+        cards: vec![card],
+        stamp: now(),
+        sampled: Some(std::time::Instant::now() - std::time::Duration::from_millis(215)),
+        pending: Vec::new(),
+        failed: false,
+        voraus: false,
+    };
+    assert_eq!(core.dispatch(1, [2, 1, 1000, 1, 2000, 1000, 0, 0])?[0], 0);
+    core.cards[0].free = 6000;
+    assert_eq!(core.dispatch(1, [3, 0, 0, 0, 0, 0, 0, 0])?[0], 0);
+    assert_eq!(
+        core.request(1, [4, 0, 0, 0, 0, 0, 0, 0], &ack)?.unwrap()[0],
+        0
+    );
+    requests.try_recv().unwrap();
+    assert!(core.request(2, [1, 0, 0, 0, 0, 0, 0, 0], &ack)?.is_none());
+    core.measured(10, std::time::Instant::now(), vec![card])?;
+    assert!(rx.try_recv().is_err());
+    requests.try_recv().unwrap();
+    core.measured(11, std::time::Instant::now(), vec![card])?;
+    assert_eq!(rx.try_recv().unwrap()[1], 11);
+    assert!(requests.try_recv().is_err());
+    drop(core);
+    drop(guard);
+    fs::remove_dir_all(dir)
 }
