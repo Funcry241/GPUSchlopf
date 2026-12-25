@@ -1,7 +1,9 @@
 //! Lokale Steuerleitung. Alle Größen in MiB, Zeiten in ms.
 mod ledger;
+mod plan;
 use interprocess::local_socket::{prelude::*, GenericNamespaced, ListenerOptions, Stream};
 use memmap2::{Mmap, MmapMut};
+pub use plan::{Job, Plan};
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
@@ -155,6 +157,12 @@ impl Drop for Client {
     }
 }
 impl Client {
+    pub fn request(&mut self, job: Job) -> io::Result<Frame> {
+        self.call(job.frame())
+    }
+    pub fn cancel(&mut self) -> io::Result<Frame> {
+        self.call([6, 0, 0, 0, 0, 0, 0, 0])
+    }
     pub fn reserve(&mut self, bus: u64, mib: u64, model: u64, headroom: u64) -> io::Result<Frame> {
         self.call([2, bus, mib, model, headroom, 1000, 0, 0])
     }

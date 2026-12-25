@@ -16,6 +16,7 @@ struct Lease {
 }
 pub(super) struct Ledger {
     dir: PathBuf,
+    plan: Plan,
     items: HashMap<u64, Lease>,
 }
 fn guard(dir: &Path, id: u64) -> PathBuf {
@@ -69,6 +70,7 @@ impl Ledger {
         Ok(Self {
             dir: dir.into(),
             items,
+            plan: Plan::default(),
         })
     }
     fn path(&self, id: u64) -> PathBuf {
@@ -104,7 +106,11 @@ impl Ledger {
     pub fn handle(&mut self, id: u64, f: Frame, cards: &[Card], stamp: u64) -> io::Result<Frame> {
         let [op, bus, size, model, headroom, _, _, _] = f;
         let denied = [1; 8];
-        if op == 0 {
+        if op == 6 || op == 0 {
+            self.plan.cancel(id);
+            if op == 6 {
+                return Ok([0; 8]);
+            }
             if let Some(l) = self.items.get_mut(&id) {
                 l.state = State::Orphan
             }
@@ -116,22 +122,50 @@ impl Ledger {
         if op == 2 {
             if size == 0
                 || model == 0
+                || f[6] > 1
                 || size > headroom
                 || self.items.contains_key(&id)
                 || !locked(&self.dir, id)?
             {
                 return Ok(denied);
             }
-            let Some(c) = cards.iter().find(|c| {
-                c.bus != 0
-                    && c.bus == bus
-                    && c.free
-                        .saturating_sub(self.pending(bus))
-                        .saturating_sub(if c.display { 1024 } else { 256 })
-                        >= size
-            }) else {
-                return Ok(denied);
+            self.plan.submit(id, f, stamp);
+            let Some(c) = cards
+                .iter()
+                .filter(|c| c.bus != 0 && (bus == 0 || c.bus == bus))
+                .filter(|c| {
+                    let available = c
+                        .free
+                        .saturating_sub(self.pending(c.bus))
+                        .saturating_sub(if c.display { 1024 } else { 256 });
+                    let loaded: Vec<_> = self
+                        .items
+                        .values()
+                        .filter(|l| {
+                            l.bus == c.bus && matches!(l.state, State::Warm | State::Occupied)
+                        })
+                        .map(|l| l.model)
+                        .collect();
+                    self.plan.first(c.bus, available, &loaded) == Some(id)
+                })
+                .min_by_key(|c| {
+                    let warm = self.items.values().any(|l| {
+                        l.bus == c.bus
+                            && l.model == model
+                            && matches!(l.state, State::Warm | State::Occupied)
+                    });
+                    (
+                        !warm,
+                        c.display && f[6] == 0,
+                        c.load,
+                        std::cmp::Reverse(c.free),
+                    )
+                })
+            else {
+                return Ok([2, 0, 0, 0, 0, 0, 0, 0]);
             };
+            let bus = c.bus;
+            self.plan.grant(id, bus, model);
             let mut file = File::create_new(self.path(id))?;
             writeln!(file, "{bus} {size} {} {model}", c.free)?;
             self.items.insert(
