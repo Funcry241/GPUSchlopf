@@ -10,13 +10,13 @@ abgestimmten Einzeltest. DepotSchlopf vorher regulär schließen, auch
 den Dienst. Andere GPU-Aufträge beenden. Nur Papiergeld verwenden.
 Der Starter legt bei jedem Versuch einen neuen Ordner unter
 %LOCALAPPDATA%\GPUSchlopf-Test an. Er holt DepotSchlopf PR 798 und
-prüft 6d95767580c2bc2550879551531a9b899e4f3e57 vor dem Auschecken.
+prüft d60748b08bf9e4bf326e301d2ee923d28e023326 vor dem Auschecken.
 Bei geändertem Kopf abbrechen und neu abstimmen. Der Testordner
 übernimmt keine Daten aus Deiner vorhandenen Installation.
 Git-Zugriff auf DepotSchlopf und Platz für einen lokalen Build sind nötig.
 
 1. Vorher die Zusagen je PCI-Karte im Starter notieren.
-2. In der Schaltwarte den laufenden Stand 6d95767 und Papiergeld prüfen.
+2. In der Schaltwarte den laufenden Stand d60748b und Papiergeld prüfen.
    Bei anderem Stand abbrechen. Kein Update von main übernehmen.
 3. Eine lokale Modellanalyse ausführen. Unter „Letzter Lauf“ müssen
    für diesen Lauf „GPUSchlopf · anfragen, besitzer, rechnen, fertig

@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 source = Path("Papierlauf.cmd").read_text(encoding="ascii")
-pin = "6d95767580c2bc2550879551531a9b899e4f3e57"
+pin = "d60748b08bf9e4bf326e301d2ee923d28e023326"
 with tempfile.TemporaryDirectory(prefix="Papier Test ") as tmp:
     root = Path(tmp)
     repo = root / "origin"

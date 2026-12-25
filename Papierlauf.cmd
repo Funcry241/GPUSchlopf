@@ -2,7 +2,7 @@
 setlocal EnableExtensions DisableDelayedExpansion
 cd /d "%~dp0" || exit /b 1
 set "GPU=%CD%\target\release\gpuschlopf.exe"
-set "PIN=6d95767580c2bc2550879551531a9b899e4f3e57"
+set "PIN=d60748b08bf9e4bf326e301d2ee923d28e023326"
 if not defined LOCALAPPDATA goto fehler
 set "TEST=%LOCALAPPDATA%\GPUSchlopf-Test\Depot-798-%RANDOM%-%RANDOM%"
 if not exist "%GPU%" goto fehlt
@@ -24,7 +24,7 @@ git checkout --detach "%PIN%" || goto fehler
 if not exist "DepotSchlopf.cmd" goto fehler
 echo Vorher - Zusagen pro PCI-Karte notieren.
 "%GPU%" --bilanz || goto fehler
-echo In der Schaltwarte 6d95767 und Papiergeld kontrollieren. Kein main-Update.
+echo In der Schaltwarte d60748b und Papiergeld kontrollieren. Kein main-Update.
 echo Lokale Analyse ausfuehren. Unter "Letzter Lauf" muss GPUSchlopf
 echo anfragen, besitzer, rechnen, fertig UND die Ollama-Antwort bestaetigen.
 start "DepotSchlopf Papierpruefung" "%ComSpec%" /d /c .\DepotSchlopf.cmd || goto fehler
