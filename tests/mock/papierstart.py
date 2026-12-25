@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 source = Path("Papierlauf.cmd").read_text(encoding="ascii")
-pin = "c4f32402ec8cbe95fc2f4589ec2e1ad8baa44c3d"
+pin = "6d95767580c2bc2550879551531a9b899e4f3e57"
 with tempfile.TemporaryDirectory(prefix="Papier Test ") as tmp:
     root = Path(tmp)
     repo = root / "origin"
@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory(prefix="Papier Test ") as tmp:
     git("add", "DepotSchlopf.cmd")
     git("-c", "user.name=Test", "-c", "user.email=test@example.org",
         "commit", "-qm", "Test")
-    git("update-ref", "refs/pull/799/head", "HEAD")
+    git("update-ref", "refs/pull/798/head", "HEAD")
     fake = root / "target/release"
     fake.mkdir(parents=True)
     (fake / "gpuschlopf.exe").touch()
@@ -39,8 +39,10 @@ with tempfile.TemporaryDirectory(prefix="Papier Test ") as tmp:
                                 env=dict(os.environ, LOCALAPPDATA=str(data)), timeout=30)
         assert result.returncode == (0 if ok else 1)
         folder, = (data / "GPUSchlopf-Test").iterdir()
+        assert folder.name.startswith("Depot-798-")
         assert (folder / "start.txt").exists() == ok
         if ok:
             assert (folder / "bilanz.txt").read_text().splitlines() == ["bilanz"] * 2
         else:
+            assert not (folder / "bilanz.txt").exists()
             assert not (folder / "DepotSchlopf.cmd").exists()
