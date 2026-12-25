@@ -40,7 +40,7 @@ for /f %%G in ('git rev-parse --verify --quiet HEAD') do set "IST=%%G"
 if "%IST%"=="%PIN%" goto holen
 if "%IST%"=="%ALT%" goto holen
 if defined IST goto fremd
-git config --local --get papierprobe.neu | findstr /x "ja" >nul || goto fremd
+call :markiert || goto fremd
 
 :holen
 git fetch --no-tags https://github.com/Funcry241/DepotSchlopf.git refs/pull/798/head || exit /b 1
@@ -52,9 +52,11 @@ git checkout --no-overwrite-ignore --detach "%PIN%" || exit /b 1
 set "IST="
 for /f %%G in ('git rev-parse --verify HEAD') do set "IST=%%G"
 if not "%IST%"=="%PIN%" goto falsch
-git diff --quiet HEAD -- || goto fremd
+git diff --exit-code HEAD -- || goto fremd
 if not exist "DepotSchlopf.cmd" goto fremd
-if not exist "daten\journal.txt" call :beleg || exit /b 1
+if exist "daten\journal.txt" goto bereit
+call :beleg || exit /b 1
+:bereit
 if not exist "daten\journal.txt" exit /b 1
 call :frei || exit /b 1
 echo Vorher - Zusagen pro PCI-Karte notieren.
@@ -74,8 +76,14 @@ echo Erforderlich: anfragen, besitzer, rechnen, fertig bestaetigt und Ollama-Ant
 pause
 exit /b 0
 
+:markiert
+set "NEU="
+for /f %%G in ('git config --local --get papierprobe.neu') do set "NEU=%%G"
+if not "%NEU%"=="ja" exit /b 1
+exit /b 0
+
 :beleg
-git config --local --get papierprobe.neu | findstr /x "ja" >nul || goto fremd
+call :markiert || goto fremd
 set "H=%BASIS%\Probe798-%RANDOM%-%RANDOM%"
 mkdir "%H%" || exit /b 1
 copy /y "%TOOLS%\papierbeleg.toml" "%H%\Cargo.toml" >nul || exit /b 1
