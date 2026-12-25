@@ -14,7 +14,7 @@ request(Job) wählt mit bus=0 automatisch oder respektiert eine feste PCI-Kennun
 ## r8 · Schlafzeiten
 duration_ms reserviert 1 bis 180000 ms. Status 3 bedeutet Pause. Antwortwort 4 enthält bei Zusage die exklusive Endzeit in Unix-Millisekunden. Vor diesem Zeitpunkt muss das Projekt selbst anhalten. Nach warm() setzt resume(ms) nur bei freiem Budget fort. Der Dienst unterbricht keine fremden Prozesse. reserve() ist die Kurzform für 1000 ms. Dasselbe Modell erhält auf beiden Karten zusammen 180 s Grundbudget je gleitenden 600 s, mit der unten beschriebenen Ausnahme. warm() schließt das Fenster zur gemessenen Zeit, mindestens 1 ms. Eine Verkürzung darf gemeinsam mit der nächsten Buchung geschrieben werden. Bei Dienstabbruch davor bleibt das volle Fenster gebucht. Zeitfenster desselben Modells überlappen nicht. Das lokale Zeitbuch wird vor Zusage ergänzt. Die absolute Endzeit dient dem Client zur Orientierung. Für eigene Haltepunkte zusätzlich eine monotone Uhr verwenden. Inaktive Modelle werden nie selbständig geweckt.
 
-## r9 · Erste Projektanbindung (ab r15 entfernt)
+## r9 · Erste Projektanbindung (ab r16 entfernt)
 Das Beispiel papier ist entfernt. Es bildete die Modellnummer aus dem Namen und teilte das Zeitbudget deshalb nicht mit Protokoll 4. DepotSchlopf nutzt Protokoll 4. Externe Zusagen, die papier früher hinterlassen hat, bleiben wie unten beschrieben gesperrt.
 
 ## r10 · Messung, Stapel und Kartenwahl
@@ -96,7 +96,11 @@ Platz::anfragen_mit_takt nimmt zusätzlich die Zeit bis zur nächsten eigenen An
 
 Auf geöffneter Leitung ergibt eine unterbrochene Begrüßung Verloren und eine falsche Version Ungueltig. Der gewählte Index muss im Angebot liegen, die bestätigte Größe zum Index passen und die Gerätekennung vorhanden sein. Pause enthält die Dauer. Die Umsetzung einer Wiederanfrage und die Auswertung einer vollständigen Modellantwort bleiben beim Projekt.
 
-## r15 · Start durch ein Projekt
+## r15
+
+Für den Windows-Nachweis prüft die CI zusätzlich die nicht vorhandene Sitzung 0x7fff_fff0. Die Anfragen auf der geöffneten Leitung nutzen denselben Einstieg wie die Testgegenstelle. Beim Übernehmen der unveränderten Datei src/leitung.rs müssen Testgegenstellen Platz::ueber(leitung, groessen, 0, 0, 0) aufrufen. Die drei letzten Werte sind Modell, Projekt und Zeit bis zum nächsten Versuch in Millisekunden. Am Drahtformat und an Platz::anfragen ändert sich nichts.
+
+## r16 · Start durch ein Projekt
 
 Ein Projekt darf `gpuschlopf.exe --dienst` selbst starten, ohne Konsolenfenster und außerhalb seiner eigenen Prozessgruppe, damit der Dienst das Projekt überlebt. Bereit ist der Dienst, sobald `anfragen` eine andere Antwort als „fehlt“ gibt. Fehlermeldungen gehen auf stderr. Der Rückgabewert sagt, ob ein neuer Start hilft:
 

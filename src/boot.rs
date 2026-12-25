@@ -142,3 +142,9 @@ fn laufende_sitzung_bleibt_gesperrt() {
         }
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn nicht_vorhandene_sitzung_ist_beendet() {
+    assert_eq!(abfragen(0x7fff_fff0), Stand::Beendet);
+}

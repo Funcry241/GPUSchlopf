@@ -127,19 +127,10 @@ impl Platz {
         let pfad = format!(r"\\.\pipe\{adresse}");
         let leitung =
             oeffnen(|| File::options().read(true).write(true).open(&pfad)).ok_or(Absage::Fehlt)?;
-        Self::verbinden(leitung, groessen, modell, projekt, ms(erneut))
+        Self::ueber(leitung, groessen, modell, projekt, ms(erneut))
     }
 
-    /// Für Tests und Gegenstellen ohne Windows-Pipe. Projekte, die nur
-    /// `anfragen` nutzen, brauchen ihn nicht, deshalb keine Warnung.
-    #[allow(dead_code)]
     pub fn ueber(
-        leitung: impl Read + Write + Send + 'static,
-        groessen: &[u64],
-    ) -> Result<Self, Absage> {
-        Self::verbinden(leitung, groessen, 0, 0, 0)
-    }
-    fn verbinden(
         mut leitung: impl Read + Write + Send + 'static,
         groessen: &[u64],
         modell: u64,
@@ -283,13 +274,13 @@ fn offene_leitung_prueft_gruss_auswahl_und_pause() {
             .flatten()
             .flat_map(u64::to_le_bytes)
             .collect();
-        Platz::ueber(Probe(std::io::Cursor::new(daten)), &[20480, 7168])
+        Platz::ueber(Probe(std::io::Cursor::new(daten)), &[20480, 7168], 0, 0, 0)
     };
     assert_eq!(test(3, 0, 20480).unwrap_err(), Absage::Ungueltig);
     assert_eq!(test(4, 2, 7168).unwrap_err(), Absage::Ungueltig);
     assert_eq!(test(4, 1, 20480).unwrap_err(), Absage::Ungueltig);
     assert_eq!(
-        Platz::ueber(Probe(std::io::Cursor::new(vec![])), &[1]).unwrap_err(),
+        Platz::ueber(Probe(std::io::Cursor::new(vec![])), &[1], 0, 0, 0).unwrap_err(),
         Absage::Verloren
     );
     let mut p = test(4, 1, 7168).unwrap();
