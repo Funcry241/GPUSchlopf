@@ -26,6 +26,14 @@ fn send(out: &str) -> io::Result<()> {
     stdout.flush()
 }
 fn run() -> io::Result<bool> {
+    if std::env::args().nth(1).as_deref() == Some("--dienst") {
+        let mut s = nv::Session::open().map_err(io::Error::other)?;
+        return gpuschlopf::serve(gpuschlopf::home()?, move || {
+            s.refresh();
+            s.sensors()
+        })
+        .map(|_| true);
+    }
     let started = Instant::now();
     #[cfg(windows)]
     let dxgi = {
@@ -56,7 +64,8 @@ fn run() -> io::Result<bool> {
     let mut out = String::with_capacity(2400);
     writeln!(
         out,
-        "GPUSchlopf r4 · {} · {} {}\n{system}",
+        "GPUSchlopf r{} · {} · {} {}\n{system}",
+        env!("CARGO_PKG_VERSION_MINOR"),
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH

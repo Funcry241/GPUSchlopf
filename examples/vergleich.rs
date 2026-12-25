@@ -90,10 +90,10 @@ fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let r3 = args
         .next()
-        .ok_or_else(|| io::Error::other("Pfade zu r3 und r4 angeben"))?;
+        .ok_or_else(|| io::Error::other("Pfade zu r3 und Nachfolger angeben"))?;
     let r4 = args
         .next()
-        .ok_or_else(|| io::Error::other("Pfad zu r4 fehlt"))?;
+        .ok_or_else(|| io::Error::other("Pfad zu aktueller Version fehlt"))?;
     let paths = [Path::new(&r3), Path::new(&r4)];
     let mut ids = None;
     let mut first = [[0; 20]; 2];
@@ -110,7 +110,7 @@ fn main() -> io::Result<()> {
             if !data.starts_with(if j == 0 {
                 "GPUSchlopf r3 "
             } else {
-                "GPUSchlopf r4 "
+                concat!("GPUSchlopf r", env!("CARGO_PKG_VERSION_MINOR"), " ")
             }) {
                 return Err(io::Error::other("Falsche Version"));
             }
@@ -121,7 +121,11 @@ fn main() -> io::Result<()> {
             if i == 0 {
                 println!(
                     "Erster beobachteter Start r{}: {:.3} ms",
-                    3 + j,
+                    if j == 0 {
+                        "3"
+                    } else {
+                        env!("CARGO_PKG_VERSION_MINOR")
+                    },
                     ready as f64 / 1e6
                 );
             } else {
@@ -131,10 +135,10 @@ fn main() -> io::Result<()> {
         }
     }
     let old = report("r3 bis Antwort", &mut first[0]);
-    let new = report("r4 bis Antwort", &mut first[1]);
+    let new = report("aktuell bis Antwort", &mut first[1]);
     delta("Start", old, new);
     report("r3 bis Ende", &mut whole[0]);
-    report("r4 bis Ende", &mut whole[1]);
+    report("aktuell bis Ende", &mut whole[1]);
     let mut app = Running::start(paths[1])?;
     app.response(false)?;
     let mut fresh = [0; 20];
@@ -159,8 +163,8 @@ fn main() -> io::Result<()> {
         }
     }
     app.finish()?;
-    let warm = report("r4 frische Folgeabfrage", &mut fresh);
-    report("r4 Zwischenspeicher", &mut cached);
+    let warm = report("aktuell frische Folgeabfrage", &mut fresh);
+    report("aktuell Zwischenspeicher", &mut cached);
     delta("Frische Folgeabfrage gegenüber r3-Neustart", old, warm);
     if warm > old * 1.10 {
         return Err(io::Error::other(

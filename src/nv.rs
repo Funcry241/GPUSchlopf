@@ -255,3 +255,22 @@ impl Session {
         }
     }
 }
+impl Session {
+    pub fn sensors(&self) -> Vec<gpuschlopf::Card> {
+        self.cards
+            .iter()
+            .map(|g| {
+                let c = &g.card;
+                let bus =
+                    u64::from_str_radix(&c.bus.replace([':', '.'], ""), 16).unwrap_or_default();
+                gpuschlopf::Card {
+                    bus,
+                    free: c.memory.as_ref().map_or(0, |m| m.free >> 20),
+                    total: c.memory.as_ref().map_or(0, |m| m.total >> 20),
+                    load: c.load.unwrap_or(101) as u64,
+                    display: !c.name.contains("Tesla"),
+                }
+            })
+            .collect()
+    }
+}
