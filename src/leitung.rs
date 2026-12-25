@@ -40,7 +40,7 @@ pub fn kennung(digest: &str) -> Option<u64> {
         .filter(|n| *n != 0)
 }
 
-/// Windows meldet ERROR_PIPE_BUSY, solange der Dienst zwischen zwei
+/// Windows meldet `ERROR_PIPE_BUSY`, solange der Dienst zwischen zwei
 /// Verbindungen noch keine neue Instanz bereitgestellt hat.
 const BESETZT: i32 = 231;
 
@@ -50,7 +50,7 @@ fn oeffnen<T>(mut versuch: impl FnMut() -> std::io::Result<T>) -> Option<T> {
         match versuch() {
             Ok(t) => return Some(t),
             Err(e) if e.raw_os_error() == Some(BESETZT) => {
-                std::thread::sleep(Duration::from_millis(10))
+                std::thread::sleep(Duration::from_millis(10));
             }
             Err(_) => return None,
         }
@@ -130,6 +130,9 @@ impl Platz {
         Self::verbinden(leitung, groessen, modell, projekt, ms(erneut))
     }
 
+    /// Für Tests und Gegenstellen ohne Windows-Pipe. Projekte, die nur
+    /// `anfragen` nutzen, brauchen ihn nicht, deshalb keine Warnung.
+    #[allow(dead_code)]
     pub fn ueber(
         leitung: impl Read + Write + Send + 'static,
         groessen: &[u64],
