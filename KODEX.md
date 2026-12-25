@@ -69,3 +69,9 @@ mit realistischem Datenumfang, einer Referenz und überprüftem Ergebnis.
 - Die Regel zum Verfall lokaler Vormerkungen in r4 gilt ausschließlich für die manuelle Diagnose. Im Dienst bleiben unklare Zusagen gesperrt. Nach Prozessfehlern gilt die vorsichtige Wiederaufnahme aus DIENST.md. panic abort bleibt wegen der isolierten Prozessgrenze bestehen. Ein automatischer Neustart ist nicht eingerichtet.
 - Nur kooperierende Projekte können Zusagen einhalten. Projekte prüfen ihre eigenen Prozessbudgets und Haltepunkte. Die Rechenarbeit bleibt im Projekt.
 - Keine periodischen Wecksignale im Leerlauf. Modellzeit, VRAM und gemessene Arbeit getrennt führen. Leistungsziele nur mit benanntem Messumfang und Rechner beurteilen. Windows-CI prüft die Funktion mit simulierten Karten. Der Zielrechner entscheidet über Laufzeit und Energiebedarf.
+
+## r14 · Konkurrenz
+
+- Bei Dauerlast bis zur geleisteten Arbeit beider Projekte prüfen. Eine Platzvergabe allein genügt nicht. Für dieselbe simulierte Stunde je Projekt Arbeit, Ladezeit insgesamt und Leerlauf getrennt ausweisen.
+- Die Warteliste überlebt abgelehnte Einzelverbindungen für eine begrenzte Zeit. Haltezeit gewährt keine zusätzliche Modellzeit unter Konkurrenz.
+- Nachweis für Rechnerneustart und Dienstneustart trennen. Im Zweifel die Belegung halten. Keine Freigabe allein wegen abgelaufener Zeit.

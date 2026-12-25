@@ -23,23 +23,52 @@ impl Job {
         ]
     }
 }
+#[derive(Clone, Copy)]
+struct Bedarf {
+    bus: u64,
+    kennung: [u64; 2],
+    bis: u64,
+}
+#[derive(Default)]
+struct Karte {
+    zuletzt: u64,
+    folge: u32,
+    zusagen: u64,
+    wechsel: u64,
+    messungen: u64,
+    summe: u64,
+    zusatz_ms: u64,
+}
 #[derive(Default)]
 pub struct Plan {
     waiting: Vec<(u64, Frame, u64)>,
     // Protokoll 4 schließt nach einer Absage die Verbindung. Nur die
     // betroffene Karte merkt sich den Platzbedarf bis zum nächsten Versuch.
-    demand: HashMap<u64, u64>,
-    batches: HashMap<u64, (u64, u32)>,
+    demand: Vec<Bedarf>,
+    batches: HashMap<u64, Karte>,
 }
 impl Plan {
-    pub(crate) fn blocked(&mut self, bus: u64, t: u64) {
-        self.demand.insert(bus, t.saturating_add(30_000));
+    pub(crate) fn blocked(&mut self, bus: u64, kennung: [u64; 2], t: u64) {
+        self.demand.retain(|d| d.bis >= t);
+        let bis = t.saturating_add(if kennung[0] != 0 { 65_000 } else { 30_000 });
+        if let Some(d) = self.demand.iter_mut().find(|d| d.kennung == kennung) {
+            d.bis = bis;
+            d.bus = bus;
+        } else if self.demand.len() < 1024 {
+            self.demand.push(Bedarf { bus, kennung, bis });
+        }
     }
-    pub(crate) fn served(&mut self, bus: u64) {
-        self.demand.remove(&bus);
+    pub(crate) fn served(&mut self, kennung: [u64; 2]) {
+        self.demand.retain(|d| d.kennung != kennung);
+    }
+    pub(crate) fn first_place(&self, bus: u64, t: u64) -> Option<[u64; 2]> {
+        self.demand
+            .iter()
+            .find(|d| d.bus == bus && d.bis >= t)
+            .map(|d| d.kennung)
     }
     pub(crate) fn pressure(&self, bus: u64, t: u64) -> bool {
-        self.demand.get(&bus).is_some_and(|&until| until >= t)
+        self.first_place(bus, t).is_some()
     }
     pub(crate) fn waiting_on(&self, bus: u64, t: u64, except: u64) -> bool {
         self.pressure(bus, t)
@@ -55,7 +84,7 @@ impl Plan {
         let full = self
             .batches
             .get(&bus)
-            .is_some_and(|b| b.0 == model && b.1 >= 16);
+            .is_some_and(|b| b.zuletzt == model && b.folge >= 16);
         self.waiting.iter().any(|(_, f, expiry)| {
             *expiry >= t && (f[1] == 0 || f[1] == bus) && f[3] != model && (full || f[6] == 1)
         })
@@ -77,15 +106,52 @@ impl Plan {
     pub fn grant(&mut self, id: u64, bus: u64, model: u64) {
         self.cancel(id);
         let b = self.batches.entry(bus).or_default();
-        *b = if b.0 == model {
-            (model, b.1.saturating_add(1))
+        b.zusagen = b.zusagen.saturating_add(1);
+        if b.zuletzt == model {
+            b.folge = b.folge.saturating_add(1);
         } else {
-            (model, 1)
+            if b.zuletzt != 0 {
+                b.wechsel = b.wechsel.saturating_add(1);
+            }
+            b.zuletzt = model;
+            b.folge = 1;
         }
+    }
+    pub(crate) fn zusatz(&mut self, bus: u64, ms: u64) {
+        let b = self.batches.entry(bus).or_default();
+        b.zusatz_ms = b.zusatz_ms.saturating_add(ms);
+    }
+    pub(crate) fn messen(&mut self, cards: &[Card]) {
+        for c in cards {
+            if c.bus != 0 && c.load <= 100 {
+                let b = self.batches.entry(c.bus).or_default();
+                b.messungen = b.messungen.saturating_add(1);
+                b.summe = b.summe.saturating_add(c.load);
+            }
+        }
+    }
+    pub(crate) fn bilanz(&self, bus: u64) -> Frame {
+        let Some(b) = self.batches.get(&bus) else {
+            return [0, bus, 0, 0, 0, 0, 0, 0];
+        };
+        [
+            0,
+            bus,
+            b.zusagen,
+            b.wechsel,
+            b.messungen,
+            b.summe,
+            b.zusatz_ms,
+            0,
+        ]
     }
     /// Bei gleichem Rang gewinnt der früheste Eintrag. Der 17. Platz gehört einem anderen Modell, sofern möglich.
     pub fn first(&self, bus: u64, space: u64, loaded: &[u64]) -> Option<u64> {
-        let (last, count) = self.batches.get(&bus).copied().unwrap_or_default();
+        let (last, count) = self
+            .batches
+            .get(&bus)
+            .map(|k| (k.zuletzt, k.folge))
+            .unwrap_or_default();
         let mut rank = usize::MAX;
         let mut best = None;
         for &(id, f, _) in &self.waiting {
@@ -128,4 +194,23 @@ mod tests {
         assert_eq!(p.first(1, 1, &[]), None);
         assert_eq!(p.first(2, 1, &[]), Some(2000));
     }
+}
+
+#[test]
+fn kartenbilanz_ohne_erfundene_nullwerte() {
+    let mut p = Plan::default();
+    for last in [101, 0, 60] {
+        p.messen(&[Card {
+            bus: 1,
+            load: last,
+            ..Default::default()
+        }]);
+    }
+    for m in [17, 17, 18] {
+        p.grant(1, 1, m);
+    }
+    p.grant(1, 2, 19);
+    p.zusatz(1, 20000);
+    assert_eq!(p.bilanz(1), [0, 1, 3, 1, 2, 60, 20000, 0]);
+    assert_eq!(p.bilanz(2), [0, 2, 1, 0, 0, 0, 0, 0]);
 }

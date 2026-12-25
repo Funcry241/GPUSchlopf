@@ -1,5 +1,6 @@
 //! Lokale Steuerleitung. Alle Größen in MiB, Zeiten in ms.
 mod baum;
+mod boot;
 mod budget;
 mod learn;
 mod ledger;
@@ -147,6 +148,16 @@ impl Client {
         }
         if frame[0] == 5 && r[0] == 0 {
             self.active = false
+        }
+        Ok(r)
+    }
+    /// Stand seit Dienststart. Keine eigene Treibermessung.
+    pub fn bilanz(&mut self, bus: u64) -> io::Result<Frame> {
+        let r = self.call([15, bus, 0, 0, 0, 0, 0, 0])?;
+        if r[0] != 0 || r[1] != bus {
+            return Err(io::Error::other(
+                "Karte unbekannt oder Dienst älter als r14",
+            ));
         }
         Ok(r)
     }
@@ -301,6 +312,7 @@ impl Core {
         }
         self.sampled = Some(start);
         self.stamp = stamp;
+        self.book.plan.messen(&cards);
         self.cards = cards;
         publish(&mut self.map, &self.cards, self.stamp, &self.book);
         let mut batch = std::mem::take(&mut self.pending);
@@ -313,7 +325,7 @@ impl Core {
     }
 }
 fn erlaubt(version: u64, op: u64) -> bool {
-    matches!((version, op), (3, 1..=9) | (4, 10..=13))
+    matches!((version, op), (3, 1..=9 | 15) | (4, 10..=13))
 }
 fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
     let h = read(&mut s)?;
@@ -414,6 +426,7 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
         return Err(io::Error::other("1 bis 10 Karten erwartet"));
     }
 
+    book.plan.messen(&cards);
     publish(&mut map, &cards, stamp, &book);
     let owners = book.besitzer();
     let (sensor, requests) = mpsc::sync_channel(1);
@@ -521,7 +534,7 @@ fn sensor_blockiert_keine_buchung() -> io::Result<()> {
 #[test]
 fn version_begrenzt_aufrufe() {
     for op in 0..=15 {
-        assert_eq!(erlaubt(3, op), (1..=9).contains(&op));
+        assert_eq!(erlaubt(3, op), (1..=9).contains(&op) || op == 15);
         assert_eq!(erlaubt(4, op), (10..=13).contains(&op));
     }
 }

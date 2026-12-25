@@ -24,7 +24,7 @@ pub(super) struct Ledger {
     journal: File,
     verified: std::collections::HashSet<u64>,
     start: std::time::Instant,
-    plan: Plan,
+    pub(super) plan: Plan,
     times: learn::Times,
     ram: HashMap<u64, (u64, u64)>,
     budget: budget::Budget,
@@ -235,6 +235,13 @@ impl Ledger {
         if matches!(op, 10..=14) || (op == 0 && self.plaetze.contains_key(&id)) {
             return self.platz(id, f, cards, stamp);
         }
+        if op == 15 {
+            return Ok(if bus != 0 && cards.iter().any(|c| c.bus == bus) {
+                self.plan.bilanz(bus)
+            } else {
+                denied
+            });
+        }
         if op == 8 {
             if size == 0 {
                 self.ram.remove(&id);
@@ -311,7 +318,10 @@ impl Ledger {
                 .iter()
                 .filter(|c| c.bus != 0 && (bus == 0 || c.bus == bus))
                 .filter(|c| {
-                    if c.temp.is_some_and(|v| v >= 70) || (bonus && !self.frei(c, id, stamp)) {
+                    if (f[6] == 0 && self.plan.pressure(c.bus, stamp))
+                        || c.temp.is_some_and(|v| v >= 70)
+                        || (bonus && !self.frei(c, id, stamp))
+                    {
                         return false;
                     }
                     let available = c
@@ -357,6 +367,9 @@ impl Ledger {
             let until = self.budget.book(model, stamp, f[5], bonus)?;
             let journal = start.elapsed();
             self.plan.grant(id, bus, model);
+            if bonus {
+                self.plan.zusatz(bus, f[5]);
+            }
             self.plan.defer_model(model);
             self.items.insert(
                 id,
@@ -430,6 +443,9 @@ impl Ledger {
                 }
                 l.until = self.budget.book(l.model, stamp, f[5], extra)?;
                 self.plan.grant(id, l.bus, l.model);
+                if extra {
+                    self.plan.zusatz(l.bus, f[5]);
+                }
                 self.plan.defer_model(l.model);
                 info[4] = l.until;
                 l.state = State::Occupied;
