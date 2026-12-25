@@ -26,14 +26,10 @@ jobs:
       - run: cargo test --locked
       - name: Zwei simulierte GPUs · keine Veröffentlichung
         run: |
-          mkdir "target\mock\NVIDIA Corporation\NVSMI"
-          rustc --edition 2021 --crate-type cdylib -O tests\mock\nvml.rs -o "target\mock\NVIDIA Corporation\NVSMI\nvml.dll" || exit /b 1
           call tools.cmd || exit /b 1
           cargo build --release --locked --example vergleich || exit /b 1
           git archive --format=tar -o target\r3.tar 260de9ae9d5d4a1c50a3a19cdc96a7e7c0893d25 || exit /b 1
           mkdir target\alt
           tar -xf target\r3.tar -C target\alt || exit /b 1
           cargo build --manifest-path target\alt\Cargo.toml --locked --profile tuned --target-dir target\basis-build || exit /b 1
-          set "ProgramFiles=%CD%\target\mock"
-          target\release\gpuschlopf.exe <nul || exit /b 1
-          target\release\examples\vergleich.exe target\basis-build\tuned\gpuschlopf.exe target\release\gpuschlopf.exe
+          python -X utf8 tests/mock/windows.py
