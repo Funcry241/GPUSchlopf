@@ -388,17 +388,34 @@ fn dienstende_allein_entsperrt_nicht() {
     b.reap().unwrap();
     assert_eq!(b.pending(1), 20480);
     drop(b);
-    let marker = fs::read_dir(&d)
-        .unwrap()
-        .flatten()
-        .find(|f| f.file_name().to_string_lossy().starts_with("system-"))
-        .unwrap()
-        .path();
-    // Nur diesen privaten Testdatensatz als früheren Boot kennzeichnen.
-    fs::write(marker, format!("{:032x}{:032x}", 7u128, !7u128)).unwrap();
-    let b = Ledger::open(&d).unwrap();
+    // Sitzung 0 und unklare Abfragen dürfen keinen Nachweis erzeugen.
+    // Die Gegenprobe für den echten Wechsel steht in sitzungsnachweis.
+    fs::remove_dir_all(d).unwrap()
+}
+
+#[test]
+fn nur_belegter_sitzungswechsel_raeumt_verwaisten_platz() {
+    let d = dir("abmeldung");
+    let mut b = Ledger::open(&d).unwrap();
+    let k = bereit(&mut b, 1);
+    let id = k.id();
+    let start = b.plaetze[&1].start;
+    ruf(&mut b, 1, 1, &[12, 1, 20000, 1000]);
+    b.alte_sitzungen(|_, _, _, _| panic!("Job vorhanden"))
+        .unwrap();
+    b.baeume.clear();
+    b.alte_sitzungen(|_, _, _, _| panic!("Server lebt"))
+        .unwrap();
+    ende(k);
+    b.alte_sitzungen(|_, _, _, _| false).unwrap();
+    assert_eq!(b.pending(1), 20480);
+    b.alte_sitzungen(|dir, n, pid, seit| dir == d && n == 1 && pid == id && seit == start)
+        .unwrap();
     assert_eq!(b.pending(1), 0);
+    drop(b);
+    let b = Ledger::open(&d).unwrap();
     assert!(!b.rechnet(1));
+    assert_eq!(b.pending(1), 0);
     drop(b);
     fs::remove_dir_all(d).unwrap()
 }

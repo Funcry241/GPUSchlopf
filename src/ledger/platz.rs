@@ -183,13 +183,20 @@ impl Ledger {
             self.budget.stop(p.modell, ende)?;
             self.budget.origin = self.budget.origin.max(ende);
         }
+        self.alte_sitzungen(boot::gewechselt)?;
+        Ok(self)
+    }
+    fn alte_sitzungen(
+        &mut self,
+        gewechselt: impl Fn(&Path, u64, u32, u64) -> bool,
+    ) -> io::Result<()> {
         let alt: Vec<_> = self
             .plaetze
             .iter()
             .filter(|(id, p)| {
                 !self.baeume.contains_key(id)
                     && !p.lebt()
-                    && boot::gewechselt(&self.dir, **id, p.pid, p.start)
+                    && gewechselt(&self.dir, **id, p.pid, p.start)
             })
             .map(|(&id, _)| id)
             .collect();
@@ -197,7 +204,7 @@ impl Ledger {
             // Die Zeit bis zum Wiederanlauf ist oben vorsichtig nachgebucht.
             self.platz_entfernen(id)?;
         }
-        Ok(self)
+        Ok(())
     }
     pub(super) fn platz_mib(&self, bus: u64) -> u64 {
         self.plaetze
