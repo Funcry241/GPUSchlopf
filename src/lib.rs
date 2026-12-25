@@ -101,6 +101,13 @@ pub struct Client {
 }
 impl Client {
     pub fn connect(dir: &Path) -> io::Result<Self> {
+        Self::verbinden(dir, false)
+    }
+    /// Für die Bilanz und das Lagebild. Keine Sperrdatei und keine Zusagen.
+    pub fn beobachten(dir: &Path) -> io::Result<Self> {
+        Self::verbinden(dir, true)
+    }
+    fn verbinden(dir: &Path, lesen: bool) -> io::Result<Self> {
         let name = fs::read_to_string(dir.join("adresse"))?;
         let mut stream = Stream::connect(name.to_ns_name::<GenericNamespaced>()?)?;
         write(&mut stream, [0, VERSION, 0, 0, 0, 0, 0, 0])?;
@@ -117,7 +124,11 @@ impl Client {
         Ok(Self {
             stream,
             map,
-            guard: Some(ledger::acquire(dir, reply[3])?),
+            guard: if lesen {
+                None
+            } else {
+                Some(ledger::acquire(dir, reply[3])?)
+            },
             path: dir.join(format!("client-{}", reply[3])),
             active: false,
         })
@@ -138,6 +149,9 @@ impl Client {
         None
     }
     fn call(&mut self, frame: Frame) -> io::Result<Frame> {
+        if self.guard.is_none() && !lesend(frame[0]) {
+            return Err(io::Error::other("Nur lesende Verbindung"));
+        }
         let before = self.active;
         if frame[0] == 2 {
             self.active = true
@@ -168,6 +182,9 @@ impl Client {
 }
 impl Drop for Client {
     fn drop(&mut self) {
+        if self.guard.is_none() {
+            return;
+        }
         if self.active {
             std::mem::forget(self.guard.take());
         } else {
@@ -325,6 +342,11 @@ impl Core {
         Ok(())
     }
 }
+// Diese Aufrufe hinterlassen weder Platz, Vormerkung noch Warteschlangeneintrag.
+// Auch neue Aufrufe werden bis zur expliziten Prüfung vorsichtig abgemeldet.
+fn lesend(op: u64) -> bool {
+    matches!(op, 1 | 9 | 15 | 16)
+}
 fn erlaubt(version: u64, op: u64) -> bool {
     matches!((version, op), (3, 1..=9 | 15 | 16) | (4, 10..=13))
 }
@@ -337,6 +359,7 @@ fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
     }
     write(&mut s, [0, version, epoch, id, 0, 0, 0, 0])?;
     let (ack, rx) = mpsc::sync_channel(1);
+    let mut nur_lesen = true;
     while let Ok(f) = read(&mut s) {
         if f[0] == 0 {
             break;
@@ -347,6 +370,7 @@ fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
             }
             continue;
         }
+        nur_lesen &= lesend(f[0]);
         let result = {
             let mut c = core.lock().map_err(|_| io::Error::other("Planer"))?;
             match c.request(id, f, &ack) {
@@ -368,6 +392,9 @@ fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
         if write(&mut s, reply).is_err() {
             break;
         }
+    }
+    if nur_lesen {
+        return Ok(());
     }
     let mut c = core.lock().map_err(|_| io::Error::other("Planer"))?;
     if !c.failed {
@@ -587,6 +614,7 @@ fn version_begrenzt_aufrufe() {
             erlaubt(3, op),
             (1..=9).contains(&op) || matches!(op, 15 | 16)
         );
+        assert_eq!(lesend(op), [1, 9, 15, 16].contains(&op));
         assert_eq!(erlaubt(4, op), (10..=13).contains(&op));
     }
 }
@@ -634,3 +662,6 @@ fn vorabmessung_ersetzt_keine_frische_abfrage() -> io::Result<()> {
     drop(guard);
     fs::remove_dir_all(dir)
 }
+
+#[cfg(test)]
+mod dauertest;

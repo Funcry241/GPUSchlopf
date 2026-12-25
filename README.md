@@ -1,10 +1,25 @@
-# GPUSchlopf r16
+# GPUSchlopf r17
 
-[Probelauf](LIESMICH.txt) · r16 enthält ausschließlich Quellcode, Buildskripte und Dokumentation. Dienst starten.cmd baut vor dem Start lokal im optimierten Release-Profil.
+[Probelauf](LIESMICH.txt) · r17 enthält ausschließlich Quellcode, Buildskripte und Dokumentation. Dienst starten.cmd baut vor dem Start lokal im optimierten Release-Profil.
 
 Vor dem Wechsel alle Modellprozesse regulär beenden. [Kühlpause, Zusatzzeit und Wiederanlauf](DIENST.md) beachten.
 
-`Papierlauf.cmd` prüft den vereinbarten DepotSchlopf-Stand für eine einzelne Papieranalyse und zeigt die Kartenbilanz vor und nach dem Test. Einen laufenden r16-Dienst offen lassen. Vorher den bisherigen DepotSchlopf-Dienst regulär schließen. [Voraussetzungen und Auswertung](LIESMICH.txt).
+`Papierlauf.cmd` prüft den vereinbarten DepotSchlopf-Stand für eine einzelne Papieranalyse und zeigt die Kartenbilanz vor und nach dem Test. Einen laufenden r17-Dienst offen lassen. Vorher den bisherigen DepotSchlopf-Dienst regulär schließen. [Voraussetzungen und Auswertung](LIESMICH.txt).
+
+## Dauerbetrieb ab r17
+
+Die Bilanz braucht keine Reservierungsdatei. Das Abmelden reiner Leser
+verwirft keine gültige Messung mehr. Die Altersgrenze bleibt bei 250 ms.
+Windows prüft vor jedem Schritt den bei der Anmeldung gesicherten Prozessgriff.
+Das Ende aller Kinder bleibt Voraussetzung für eine Freigabe.
+Speicher- und Platzbuch werden in 64-KiB-Blöcken eingelesen, das Zeitbuch
+zeilenweise. Dateiformate und der Zeitpunkt der Bestätigung bleiben gleich.
+
+`cargo test --release --locked --lib dauerbetrieb -- --ignored --nocapture`
+misst 40.000 Paare, 40.000 Warmzyklen und das Wiederöffnen der Bücher.
+Die Ausgabe nennt Median und p99 in Nanosekunden und die Öffnungszeit in
+Mikrosekunden. Synthetische Zeit und zwei Karten, ohne Treiber und Transport.
+Für die Windows-Verbindung gelten die gesonderten Vergleiche unten.
 
 ## Kartenbilanz ab r14
 
@@ -132,7 +147,7 @@ Quellkopien beider Revisionen den Namen der Umgebungsvariable für das
 NVML-Ersatzverzeichnis. Der reguläre Build bleibt unverändert. Auf dem
 Zielrechner verwendet der Vergleich die echten Treiberpfade.
 
-## Zeitvergleich r14 und r15
+## Zeitvergleich r16 und r17
 
 Im Repository unter Windows mit vollständiger Git-Historie ausführen.
 
@@ -140,13 +155,13 @@ Im Repository unter Windows mit vollständiger Git-Historie ausführen.
 .\tools\latenz.cmd
 ~~~
 
-Vier Messläufe je Revision in wechselnder Reihenfolge auf demselben Rechner. Der Befehl baut die Bibliothek aus r14 (558f468) und dem aktuellen Stand mit identischem Prüfprogramm und nativen Release-Einstellungen. Alle Prozesse laufen nacheinander. Die Probe simuliert zwei Karten. Gemessen werden 2.000 vollständige Zusagen mit bestätigter Freigabe und 800 Reaktivierungen eines geladenen Modells nach jeweils 11 ms Pause pro Revision. Das p99 wird aus allen Einzelmessungen je Revision berechnet. Pausen und die anschließende Rückmeldung warm() zählen nicht zur Reaktivierungszeit. Zyklus umfasst beide Aufrufe einschließlich der Rückmeldung. Es werden keine Modelle geladen. Die Zahlen hängen auch vom Aufwecken der Windows-Threads ab.
+Vier Messläufe je Revision in wechselnder Reihenfolge auf demselben Rechner. Der Befehl baut die Bibliothek aus r16 (7d5f98a, bei fehlendem Prüfcommit f017854 wie im Protokoll ausgewiesen) und dem aktuellen Stand mit identischem Prüfprogramm und nativen Release-Einstellungen. Alle Prozesse laufen nacheinander. Die Probe simuliert zwei Karten. Gemessen werden 2.000 vollständige Zusagen mit bestätigter Freigabe und 800 Reaktivierungen eines geladenen Modells nach jeweils 11 ms Pause pro Revision. Das p99 wird aus allen Einzelmessungen je Revision berechnet. Pausen und die anschließende Rückmeldung warm() zählen nicht zur Reaktivierungszeit. Zyklus umfasst beide Aufrufe einschließlich der Rückmeldung. Es werden keine Modelle geladen. Die Zahlen hängen auch vom Aufwecken der Windows-Threads ab.
 
 ## DepotSchlopf und Ollama ab r12
 
 Der [Vertrag für Protokoll 4](DIENST.md) beschreibt die vier Aufrufe für einen getrennten Modellprozess. Bereits vorhandene Clients mit Protokoll 3 bleiben lauffähig. DepotSchlopf bindet den neuen Weg direkt ein. Das frühere Beispiel papier ist ab r16 entfernt.
 
-Unter Windows vergleicht der folgende Befehl r14 und r15 mit denselben simulierten Messwerten, je zweimal in umgekehrter Reihenfolge. Zuerst prüft eine simulierte Stunde mit konkurrierenden Modellprozessen die tatsächlich gewährten Arbeitssekunden. Pro Durchlauf misst er 2.000 Paare aus rechnen und fertig sowie 200 Platzanfragen. Keine Inferenz, keine Installation und keine Änderung am laufenden Dienst.
+Unter Windows vergleicht der folgende Befehl r16 und r17 mit denselben simulierten Messwerten, je zweimal in umgekehrter Reihenfolge. Zuerst prüft eine simulierte Stunde mit konkurrierenden Modellprozessen die tatsächlich gewährten Arbeitssekunden. Pro Durchlauf misst er 2.000 Paare aus rechnen und fertig sowie 200 Platzanfragen. Keine Inferenz, keine Installation und keine Änderung am laufenden Dienst.
 
 ~~~powershell
 .\tools\leitung.cmd

@@ -55,7 +55,7 @@ fn dienst() -> ExitCode {
     ende(code, &e)
 }
 fn bilanz() -> io::Result<bool> {
-    let mut c = gpuschlopf::Client::connect(&gpuschlopf::home()?).map_err(|e|io::Error::new(e.kind(),format!("GPUSchlopf-Dienst nicht erreichbar. Dienstfenster prüfen, bei Bedarf Dienst starten.cmd öffnen. ({e})")))?;
+    let mut c = gpuschlopf::Client::beobachten(&gpuschlopf::home()?).map_err(|e|io::Error::new(e.kind(),format!("GPUSchlopf-Dienst nicht erreichbar. Dienstfenster prüfen, bei Bedarf Dienst starten.cmd öffnen. ({e})")))?;
     let lage = c
         .snapshot()
         .ok_or_else(|| io::Error::other("Lage gerade in Änderung"))?;

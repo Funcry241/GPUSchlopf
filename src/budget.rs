@@ -1,5 +1,6 @@
 use super::*;
 use std::collections::HashMap;
+use std::io::BufRead;
 const WINDOW: u64 = 600_000;
 pub const LIMIT: u64 = 180_000;
 pub const EXTRA: u64 = 20_000;
@@ -26,6 +27,11 @@ impl History {
         if e <= left {
             return 0;
         }
+        if let Some(&(first, _, base)) = self.0.front() {
+            if left <= first {
+                return p + (e - s) - base;
+            }
+        }
         let i = self.0.partition_point(|x| x.1 <= left);
         let (a, _, before) = self.0[i];
         p + (e - s) - before - left.saturating_sub(a)
@@ -47,18 +53,22 @@ impl Budget {
             kurz: None,
             origin: 0,
         };
-        let bytes = fs::read(&path)?;
-        let complete = bytes.iter().rposition(|b| *b == 10).map_or(0, |i| i + 1);
-        if complete < bytes.len() {
-            File::options()
-                .write(true)
-                .open(&path)?
-                .set_len(complete as u64)?
-        }
-        for line in std::str::from_utf8(&bytes[..complete])
-            .map_err(io::Error::other)?
-            .lines()
-        {
+        let mut reader = io::BufReader::with_capacity(65536, File::open(&path)?);
+        let mut buf = Vec::with_capacity(128);
+        let mut complete = 0;
+        loop {
+            buf.clear();
+            let n = reader.read_until(b'\n', &mut buf)?;
+            if n == 0 {
+                break;
+            }
+            if buf.last() != Some(&b'\n') {
+                File::options().write(true).open(&path)?.set_len(complete)?;
+                break;
+            }
+            complete += n as u64;
+            let raw = std::str::from_utf8(&buf[..n - 1]).map_err(io::Error::other)?;
+            let line = raw.strip_suffix('\r').unwrap_or(raw);
             if let Some(extra) = line.strip_prefix("+ ") {
                 let (model, end) = extra
                     .split_once(' ')
@@ -75,16 +85,18 @@ impl Budget {
                 continue;
             }
             let bonus = line.starts_with("* ");
-            let v = line
-                .strip_prefix("* ")
-                .unwrap_or(line)
-                .split_whitespace()
-                .map(str::parse::<u64>)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(io::Error::other)?;
-            let [model, start, end] = v[..] else {
-                return Err(io::Error::other("Zeitbuch beschädigt"));
+            let mut fields = line.strip_prefix("* ").unwrap_or(line).split_whitespace();
+            let mut zahl = || {
+                fields
+                    .next()
+                    .ok_or_else(|| io::Error::other("Zeitbuch beschädigt"))?
+                    .parse::<u64>()
+                    .map_err(io::Error::other)
             };
+            let (model, start, end) = (zahl()?, zahl()?, zahl()?);
+            if fields.next().is_some() {
+                return Err(io::Error::other("Zeitbuch beschädigt"));
+            }
             // Gleicher Beginn: Das Fenster wurde mit der tatsächlichen Dauer geschlossen.
             if let Some(v) = b.history.get_mut(&model).and_then(|h| h.0.back_mut()) {
                 if v.0 == start && end > start {
@@ -119,9 +131,18 @@ impl Budget {
                 && (bonus || h.used(end.saturating_sub(WINDOW)) <= LIMIT - d)
         })
     }
+    /// Sechs u64 mit Trennzeichen und Bonusmarkierung passen in 128 Byte.
+    /// Weiterhin genau ein Schreibvorgang vor der Antwort, kein verzögertes Puffern.
+    fn eintrag(&mut self, args: std::fmt::Arguments<'_>) -> io::Result<()> {
+        let mut bytes = [0u8; 128];
+        let mut rest = &mut bytes[..];
+        rest.write_fmt(args)?;
+        let n = 128 - rest.len();
+        self.log.write_all(&bytes[..n])
+    }
     pub fn flush_pause(&mut self) -> io::Result<()> {
         if let Some((m, a, b)) = self.kurz.take() {
-            self.log.write_all(format!("{m} {a} {b}\n").as_bytes())?;
+            self.eintrag(format_args!("{m} {a} {b}\n"))?;
         }
         Ok(())
     }
@@ -165,19 +186,19 @@ impl Budget {
         }
         let end = t + d;
         let marker = if bonus { "* " } else { "" };
-        let eintrag = match self.kurz.take() {
-            Some((alt, a, b)) => format!("{alt} {a} {b}\n{marker}{m} {t} {end}\n"),
-            None => format!("{marker}{m} {t} {end}\n"),
-        };
-        self.log.write_all(eintrag.as_bytes())?;
+        match self.kurz.take() {
+            Some((alt, a, b)) => {
+                self.eintrag(format_args!("{alt} {a} {b}\n{marker}{m} {t} {end}\n"))?
+            }
+            None => self.eintrag(format_args!("{marker}{m} {t} {end}\n"))?,
+        }
         let h = self.history.entry(m).or_default();
         h.push(t, end);
         Ok(end)
     }
     /// Ersetzt die volle Buchung durch die tatsächliche Dauer. Erst nach belegtem Stillstand.
     pub fn close(&mut self, m: u64, start: u64, end: u64) -> io::Result<()> {
-        self.log
-            .write_all(format!("{m} {start} {end}\n").as_bytes())?;
+        self.eintrag(format_args!("{m} {start} {end}\n"))?;
         if let Some(v) = self.history.get_mut(&m).and_then(|h| h.0.back_mut()) {
             if v.0 == start {
                 v.1 = end;
@@ -266,4 +287,25 @@ fn warme_verkuerzung_und_wiederanlauf() -> io::Result<()> {
     assert_eq!(b.rest(1, 12, LIMIT), LIMIT - 11);
     drop(b);
     fs::remove_dir_all(d)
+}
+
+#[test]
+fn maximale_zeile_und_defektes_ende() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("lang-{}-{}", std::process::id(), now()));
+    fs::create_dir(&dir)?;
+    let path = dir.join("zeitbuch");
+    let mut b = Budget::open(&dir)?;
+    let m = u64::MAX;
+    b.kurz = Some((m, m - 2, m - 1));
+    b.book(m, m - 1, 1, true)?;
+    drop(b);
+    let text = format!("{m} {} {}\n* {m} {} {m}\n", m - 2, m - 1, m - 1);
+    assert_eq!(text.len(), 128);
+    assert_eq!(fs::read(&path)?, text.as_bytes());
+    fs::write(&path, b"1 0 1\r\n1 1 2\n\xff")?;
+    drop(Budget::open(&dir)?);
+    assert_eq!(fs::read(&path)?, b"1 0 1\r\n1 1 2\n");
+    fs::write(&path, b"1 0 1 2\n")?;
+    assert!(Budget::open(&dir).is_err());
+    fs::remove_dir_all(dir)
 }
