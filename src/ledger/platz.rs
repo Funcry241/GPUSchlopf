@@ -1,0 +1,329 @@
+//! Protokoll 4: Speicher für einen getrennten Modellprozess, Rechenzeit je Schritt.
+//! Frei wird ein Platz durch das geprüfte Ende dieses Prozesses, nie durch einen Messwert.
+use super::*;
+use crate::prozess;
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Platz {
+    bus: u64,
+    mib: u64,
+    pid: u32,
+    start: u64,
+    /// Modell des offenen Rechenfensters, 0 ohne Fenster.
+    modell: u64,
+    seit: u64,
+    /// Beginn nach der Systemuhr. Nur um Rechnen während eines Dienstausfalls zu zählen.
+    uhr: u64,
+    getrennt: bool,
+}
+impl Platz {
+    pub(super) fn rechnet(&self, modell: u64) -> bool {
+        self.modell == modell
+    }
+    fn lebt(&self) -> bool {
+        self.pid != 0 && prozess::lebt(self.pid, self.start)
+    }
+}
+const FALSCH: Frame = [1, 0, 0, 0, 0, 0, 0, 0];
+const BELEGT: Frame = [2, 0, 0, 0, 0, 0, 0, 0];
+const VORRANG: Frame = [4, 0, 0, 0, 0, 0, 0, 0];
+
+// Ein Datensatz entspricht genau einem Prozesszustand. Beim Start
+// bleiben von jeder ID nur der letzte Zustand oder die Löschung übrig.
+fn schreiben(f: &mut File, id: u64, p: Platz) -> io::Result<()> {
+    Ledger::append(
+        f,
+        [
+            id,
+            p.bus,
+            p.mib,
+            u64::from(p.pid),
+            p.start,
+            p.modell,
+            p.seit,
+            p.uhr,
+        ],
+    )
+}
+pub(super) fn laden(dir: &Path) -> io::Result<HashMap<u64, Platz>> {
+    let mut plaetze = HashMap::new();
+    // Bestehende Einträge aus dem ersten Protokoll-4-Entwurf übernehmen.
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(key) = name.to_str().and_then(|n| n.strip_prefix("platz-")) else {
+            continue;
+        };
+        let id = key.parse().map_err(io::Error::other)?;
+        let text = fs::read_to_string(entry.path())?;
+        let fields = text
+            .split_whitespace()
+            .map(str::parse::<u64>)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(io::Error::other)?;
+        let [bus, mib, pid, start, modell, seit, uhr] = fields[..] else {
+            return Err(io::Error::other("Unvollständiger Platz"));
+        };
+        plaetze.insert(
+            id,
+            Platz {
+                bus,
+                mib,
+                pid: pid.try_into().map_err(io::Error::other)?,
+                start,
+                modell,
+                seit,
+                uhr,
+                getrennt: true,
+            },
+        );
+    }
+    let path = dir.join("platzbuch");
+    if path.try_exists()? {
+        let data = fs::read(path)?;
+        // Erst nach vollständigem Schreiben geht die Antwort an den Client.
+        for row in data.as_chunks::<64>().0 {
+            let [id, bus, mib, pid, start, modell, seit, uhr] = std::array::from_fn(|i| {
+                u64::from_le_bytes(row[i * 8..i * 8 + 8].try_into().unwrap())
+            });
+            if id == 0 {
+                return Err(io::Error::other("Ungültige Platzkennung"));
+            }
+            if [bus, mib, pid, start, modell, seit, uhr] == [0; 7] {
+                plaetze.remove(&id);
+                continue;
+            }
+            if bus == 0 || mib == 0 || pid == 0 {
+                return Err(io::Error::other("Platzbuch beschädigt"));
+            }
+            plaetze.insert(
+                id,
+                Platz {
+                    bus,
+                    mib,
+                    pid: pid.try_into().map_err(io::Error::other)?,
+                    start,
+                    modell,
+                    seit,
+                    uhr,
+                    getrennt: true,
+                },
+            );
+        }
+    }
+    Ok(plaetze)
+}
+pub(super) fn journal(dir: &Path, plaetze: &HashMap<u64, Platz>) -> io::Result<File> {
+    let path = dir.join("platzbuch");
+    let tmp = dir.join("platzbuch.neu");
+    let mut file = File::create(&tmp)?;
+    for (&id, &p) in plaetze {
+        schreiben(&mut file, id, p)?;
+    }
+    file.sync_data()?;
+    drop(file);
+    fs::rename(tmp, &path)?;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .strip_prefix("platz-")
+            .is_some_and(|s| s.parse::<u64>().is_ok())
+        {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    File::options().append(true).open(path)
+}
+impl Ledger {
+    fn platz_sichern(&mut self, id: u64, p: Platz) -> io::Result<()> {
+        schreiben(&mut self.platzbuch, id, p)
+    }
+    fn platz_entfernen(&mut self, id: u64) -> io::Result<()> {
+        if self.plaetze.get(&id).is_some_and(|p| p.pid != 0) {
+            schreiben(&mut self.platzbuch, id, Platz::default())?;
+        }
+        self.plaetze.remove(&id);
+        Ok(())
+    }
+    /// Schließt ein offenes Fenster und berechnet die tatsächliche Dauer, auch Überziehen.
+    fn fenster_zu(&mut self, p: &mut Platz, stamp: u64) -> io::Result<u64> {
+        if p.modell == 0 {
+            return Ok(0);
+        }
+        let ende = stamp.max(p.seit.saturating_add(1));
+        self.budget.close(p.modell, p.seit, ende)?;
+        p.modell = 0;
+        Ok(ende - p.seit)
+    }
+    /// Ein offenes Fenster sperrt sein Modell auch nach Ablauf der Zusage.
+    pub(super) fn rechnet(&self, modell: u64) -> bool {
+        self.plaetze.values().any(|p| p.rechnet(modell))
+    }
+    /// Lief beim Neustart noch ein Fenster, zählt die Zeit seit seinem Beginn weiter.
+    pub(super) fn platz_nachholen(mut self) -> io::Result<Self> {
+        for p in self.plaetze.values().filter(|p| p.modell != 0) {
+            let ende = p.seit.saturating_add(now().saturating_sub(p.uhr));
+            self.budget.stop(p.modell, ende)?;
+            self.budget.origin = self.budget.origin.max(ende);
+        }
+        Ok(self)
+    }
+    pub(super) fn platz_mib(&self, bus: u64) -> u64 {
+        self.plaetze
+            .values()
+            .filter(|p| p.bus == bus)
+            .fold(0, |s, p| s.saturating_add(p.mib))
+    }
+    /// Prozesse, deren Ende der Dienst nach einem Neustart abwarten muss.
+    pub fn besitzer(&self) -> Vec<(u64, u32, u64)> {
+        self.plaetze
+            .iter()
+            .filter(|(_, p)| p.pid != 0)
+            .map(|(&id, p)| (id, p.pid, p.start))
+            .collect()
+    }
+    pub(super) fn platz_abgleichen(&mut self, stamp: u64) -> io::Result<()> {
+        let ids: Vec<_> = self.plaetze.keys().copied().collect();
+        for id in ids {
+            self.beendet(id, stamp)?;
+        }
+        Ok(())
+    }
+    fn beendet(&mut self, id: u64, stamp: u64) -> io::Result<()> {
+        let Some(mut p) = self.plaetze.get(&id).copied() else {
+            return Ok(());
+        };
+        if p.pid == 0 || p.lebt() {
+            return Ok(());
+        }
+        self.fenster_zu(&mut p, stamp)?;
+        self.platz_entfernen(id)?;
+        if !p.getrennt {
+            // Der verbundene Client darf einen Ersatzprozess melden.
+            p.pid = 0;
+            self.plaetze.insert(id, p);
+        }
+        Ok(())
+    }
+    pub(super) fn platz(
+        &mut self,
+        id: u64,
+        f: Frame,
+        cards: &[Card],
+        stamp: u64,
+    ) -> io::Result<Frame> {
+        if f[0] == 10 {
+            return Ok(self.platz_suchen(id, f, cards, stamp));
+        }
+        if f[0] == 14 {
+            self.beendet(id, stamp)?;
+            return Ok([0; 8]);
+        }
+        let Some(mut p) = self.plaetze.get(&id).copied() else {
+            return Ok(FALSCH);
+        };
+        let mut antwort = [0; 8];
+        match f[0] {
+            0 if p.pid == 0 => {
+                self.platz_entfernen(id)?;
+                return Ok(antwort);
+            }
+            0 => {
+                p.getrennt = true;
+                self.plaetze.insert(id, p);
+                return Ok(antwort);
+            }
+            11 => {
+                let Ok(pid) = u32::try_from(f[1]) else {
+                    return Ok(FALSCH);
+                };
+                if p.modell != 0 || p.lebt() {
+                    return Ok(FALSCH);
+                }
+                let Ok(Some(start)) = prozess::start(pid) else {
+                    return Ok(FALSCH);
+                };
+                (p.pid, p.start) = (pid, start);
+                antwort[1] = start;
+            }
+            12 => {
+                let [_, modell, wunsch, mindest, ..] = f;
+                if modell == 0 || mindest == 0 || mindest > wunsch.min(budget::LIMIT) {
+                    return Ok(FALSCH);
+                }
+                if p.modell != 0 || !p.lebt() {
+                    return Ok(FALSCH);
+                }
+                // Ein nur bereitgehaltenes Modell rechnet nicht und sperrt niemanden.
+                let mut alt = self.items.values();
+                if self.rechnet(modell) || alt.any(|l| l.model == modell && l.state != State::Warm)
+                {
+                    return Ok(BELEGT);
+                }
+                if self.plan.must_yield(p.bus, modell, stamp) {
+                    return Ok(VORRANG);
+                }
+                let zeit = self.budget.rest(modell, stamp, wunsch);
+                if zeit < mindest {
+                    let warten = self.budget.warten(modell, stamp, mindest);
+                    return Ok([3, warten, 0, 0, 0, 0, 0, 0]);
+                }
+                // Erst das volle Fenster buchen, dann rechnen. Ein Absturz
+                // dazwischen kostet Rechenzeit, schenkt aber keine.
+                antwort[2] = self.budget.charge(modell, stamp, zeit)?;
+                antwort[1] = zeit;
+                (p.modell, p.seit, p.uhr) = (modell, stamp, now());
+            }
+            13 if p.modell != 0 => antwort[1] = self.fenster_zu(&mut p, stamp)?,
+            _ => return Ok(FALSCH),
+        }
+        self.platz_sichern(id, p)?;
+        self.plaetze.insert(id, p);
+        Ok(antwort)
+    }
+    fn platz_suchen(&mut self, id: u64, f: Frame, cards: &[Card], stamp: u64) -> Frame {
+        let wunsch = &f[2..5];
+        if self.plaetze.contains_key(&id) || wunsch.iter().all(|&m| m == 0) {
+            return FALSCH;
+        }
+        let mut vorrang = false;
+        for (wahl, &mib) in wunsch.iter().enumerate().filter(|w| *w.1 != 0) {
+            let karte = cards
+                .iter()
+                .filter(|c| c.bus != 0 && c.uuid != 0 && (f[1] == 0 || c.bus == f[1]))
+                .filter(|c| {
+                    let reserve = if c.display { 1024 } else { 256 };
+                    c.free.saturating_sub(self.pending(c.bus)) >= mib.saturating_add(reserve)
+                })
+                .filter(|c| {
+                    let weicht = self.plan.must_yield(c.bus, 0, stamp);
+                    vorrang |= weicht;
+                    !weicht
+                })
+                .min_by_key(|c| (c.display, c.load, std::cmp::Reverse(c.free)));
+            if let Some(c) = karte {
+                // Ohne gemeldeten Prozess gibt es keine Rechenzeit. Deshalb genügt
+                // bis dahin das Buch im Speicher, eine Datei entsteht erst mit ihm.
+                self.plaetze.insert(
+                    id,
+                    Platz {
+                        bus: c.bus,
+                        mib,
+                        ..Default::default()
+                    },
+                );
+                let (hoch, tief) = ((c.uuid >> 64) as u64, c.uuid as u64);
+                return [0, c.bus, mib, wahl as u64, hoch, tief, c.free, 0];
+            }
+        }
+        if vorrang {
+            VORRANG
+        } else {
+            BELEGT
+        }
+    }
+}
+#[cfg(test)]
+mod tests;

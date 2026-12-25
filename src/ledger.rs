@@ -1,5 +1,6 @@
 use super::*;
 use std::collections::HashMap;
+mod platz;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum State {
     Promised,
@@ -28,6 +29,8 @@ pub(super) struct Ledger {
     ram: HashMap<u64, (u64, u64)>,
     budget: budget::Budget,
     items: HashMap<u64, Lease>,
+    plaetze: HashMap<u64, platz::Platz>,
+    platzbuch: File,
 }
 fn guard(dir: &Path, id: u64) -> PathBuf {
     dir.join(format!("client-{id}"))
@@ -134,6 +137,8 @@ impl Ledger {
             }
         }
         let journal = File::options().append(true).open(path)?;
+        let plaetze = platz::laden(dir)?;
+        let platzbuch = platz::journal(dir, &plaetze)?;
         Ok(Self {
             dir: dir.into(),
             journal,
@@ -144,7 +149,10 @@ impl Ledger {
             times: Default::default(),
             ram: Default::default(),
             budget: budget::Budget::open(dir)?,
+            plaetze,
+            platzbuch,
         })
+        .and_then(Self::platz_nachholen)
     }
     pub fn tick(&self) -> u64 {
         self.budget
@@ -182,9 +190,10 @@ impl Ledger {
         self.items
             .values()
             .filter(|l| l.bus == bus && !l.allocated)
-            .fold(0u64, |s, l| s.saturating_add(l.size))
+            .fold(self.platz_mib(bus), |s, l| s.saturating_add(l.size))
     }
     pub fn reap(&mut self) -> io::Result<()> {
+        self.platz_abgleichen(self.tick())?;
         let mut done = Vec::new();
         for (&id, l) in &self.items {
             if l.state == State::Orphan && !l.external && !locked(&self.dir, id)? {
@@ -209,6 +218,9 @@ impl Ledger {
     pub fn handle(&mut self, id: u64, f: Frame, cards: &[Card], stamp: u64) -> io::Result<Frame> {
         let [op, bus, size, model, headroom, _, _, _] = f;
         let denied = [1; 8];
+        if matches!(op, 10..=14) || (op == 0 && self.plaetze.contains_key(&id)) {
+            return self.platz(id, f, cards, stamp);
+        }
         if op == 8 {
             if size == 0 {
                 self.ram.remove(&id);
@@ -263,7 +275,8 @@ impl Ledger {
                 return Ok(denied);
             }
             self.verified.insert(id);
-            if self.items.values().any(|l| l.model == model)
+            if self.rechnet(model)
+                || self.items.values().any(|l| l.model == model)
                 || !self.budget.fits(model, stamp, f[5])
             {
                 self.plan.cancel(id);
@@ -371,7 +384,8 @@ impl Ledger {
                 l.state = State::Warm
             }
             7 if l.state == State::Warm => {
-                if !self.budget.fits(l.model, stamp, f[5])
+                if self.plaetze.values().any(|p| p.rechnet(l.model))
+                    || !self.budget.fits(l.model, stamp, f[5])
                     || self.plan.must_yield(l.bus, l.model, stamp)
                 {
                     return Ok([3; 8]);
@@ -425,6 +439,9 @@ mod tests {
         book.reap()?;
         assert_eq!(book.pending(1), 0);
         assert_eq!(book.items.len(), 1);
+        // Ein parallel gestarteter Unix-Prozess kann die Sperre bis exec erben.
+        #[cfg(unix)]
+        a.unlock()?;
         drop(a);
         book.reap()?;
         assert!(book.items.is_empty());
@@ -446,6 +463,7 @@ fn messwerte_lenken_auswahl() -> io::Result<()> {
         total: 8192,
         display: true,
         load: 5,
+        ..Default::default()
     };
     let cards = [
         c,

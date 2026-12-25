@@ -86,7 +86,7 @@ fn main() -> io::Result<()> {
         return probe(Path::new(&args[1]));
     }
     let [old] = &args[..] else {
-        return Err(io::Error::other("Pfad zur r10-Probe fehlt"));
+        return Err(io::Error::other("Pfad zur r11-Probe fehlt"));
     };
     let paths = [Path::new(old).to_path_buf(), std::env::current_exe()?];
     let mut samples = [[Vec::new(), Vec::new()], [Vec::new(), Vec::new()]];
@@ -112,7 +112,7 @@ fn main() -> io::Result<()> {
             samples[j][i].extend_from_slice(chunk);
             println!(
                 "r{} {} p99 {} ns",
-                10 + i,
+                11 + i,
                 ["Paar", "Warm"][j],
                 p99(&mut chunk.to_vec())
             );
@@ -122,7 +122,7 @@ fn main() -> io::Result<()> {
         let ax = p99(&mut a);
         let bx = p99(&mut b);
         let k = (a.len() - 1) / 2;
-        println!("{name} je n={} | Median r10 {} ns r11 {} ns | p99 r10 {ax} ns r11 {bx} ns | Änderung {:.2} % | Ziel 100 µs {}",a.len(),a[k],b[k],100.*(bx as f64/ax as f64-1.),if bx<=100000{"erreicht"}else{"verfehlt"});
+        println!("{name} je n={} | Median r11 {} ns r12 {} ns | p99 r11 {ax} ns r12 {bx} ns | Änderung {:.2} % | Ziel 100 µs {}",a.len(),a[k],b[k],100.*(bx as f64/ax as f64-1.),if bx<=100000{"erreicht"}else{"verfehlt"});
     }
     Ok(())
 }

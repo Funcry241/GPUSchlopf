@@ -41,3 +41,33 @@ Antwortwort 7 einer Neuzusage misst den Aufwand für die beiden gesicherten Schr
 ## r11 · Direkte Buchung
 
 Der lesende Pipe-Thread bearbeitet Anfragen unter einer einzigen exklusiven Sperre. Nur für eine neue Sensormessung geht die Anfrage an den NVML-Thread. Während der Treiber arbeitet, ist das Buch zugänglich. Kein Thread hält die Sperre während einer Pipe-Übertragung. Warm und resume ändern keine Felder des Lagebilds. Für sie entfällt die erneute Veröffentlichung. Protokoll 3 und die Absturzregeln bleiben erhalten.
+
+## Protokoll 4 · getrennter Modellprozess (DepotSchlopf mit Ollama)
+
+Vier Aufrufe in src/leitung.rs, nur std, ohne unsafe und ohne neue Abhängigkeit. Die Datei wird wortgleich in das Projekt kopiert. Protokoll 3 bleibt unverändert.
+
+| Aufruf | Rahmen | Antwort bei Status 0 |
+|---|---|---|
+| anfragen | 10, PCI oder 0, bis zu drei Größen in MiB nach Vorliebe | PCI, MiB, Index der Größe, Gerätekennung in zwei Worten |
+| besitzer | 11, PID des Modellprozesses | Startzeit des Prozesses |
+| rechnen | 12, Modellnummer, Wunsch in ms, Mindestzeit in ms | gewährte ms, Ende |
+| fertig | 13 | berechnete ms |
+
+Status 1 falsche Reihenfolge, 2 belegt, 3 Pause mit Wartezeit in ms, 4 Vorrang für einen eiligen Auftrag. Rahmen 14 meldet intern das Prozessende.
+
+- Speicher gilt je Lauf, Rechenzeit je Schritt. Laden, Prüfen und Pausen zwischen den Schritten verbrauchen keine Rechenzeit, sofern sie außerhalb von rechnen und fertig liegen.
+- Vor jedem Schritt bucht der Dienst die volle gewährte Zeit. fertig ersetzt sie durch die gemessene Dauer. Die Grenze von 180 s je 600 s bleibt bestehen. Der Dienst kürzt den Wunsch auf die Restzeit und lehnt unterhalb der Mindestzeit mit genauer Wartezeit ab.
+- Ohne gemeldeten Modellprozess gibt es keine Rechenzeit. Stirbt der Client vorher, ist deshalb nichts geladen und der Platz sofort frei. Danach gilt allein das vom Dienst geprüfte Ende dieses Prozesses (PID und Startzeit). Eine eigene Rückgabe entfällt, Trennen genügt.
+- Ohne fertig läuft die Zeit bis zum Prozessende weiter und sperrt das Modell, auch über einen Neustart des Dienstes hinweg.
+- Die Modellnummer stammt aus dem SHA-256 des Modells, nicht aus dem Namen. DepotSchlopf wechselt seine Aliasnamen beim Update, der Name wäre keine stabile Kennung. Die Modellpflege bleibt beim jeweiligen Projekt.
+- Der Platz bleibt während des Laufs vollständig abgezogen, auch wenn der Treiber das geladene Modell bereits zählt. Das ist vorsichtig und kann kleine Aufträge auf derselben Karte bis zum Laufende aufhalten.
+
+Grenze: Geprüft wird der gemeldete Serverprozess. Ollama rechnet in einem Kindprozess. DepotSchlopf beendet den Prozessbaum mit taskkill /t. Wird nur der Server von außen beendet, kann das Kind kurz weiterleben. Sein geladener Speicher fehlt dann weiter im Messwert, noch nicht geladener nicht.
+
+### r12 · Prüfung und Wiederanlauf
+
+Nach der Versionsaushandlung akzeptiert der Dienst nur die Aufrufe der jeweiligen Version. Nur der Dienst selbst kann das Ende eines Prozesses melden. Eine bereits geladene Karte und das Zeitbudget sind getrennt. Auch beim Wechsel zwischen Karten kann immer nur ein Projekt mit derselben Modellkennung rechnen.
+
+Jeder bestätigte Zustandswechsel eines Modellprozesses steht in einem vollständigen 64-Byte-Eintrag im offenen Platzbuch. Bei Neustart übernimmt der Dienst den letzten vollständigen Stand je Platz, verwirft einen unvollständigen letzten Schreibvorgang und verkürzt das Buch auf die noch offenen Einträge. Wie beim Speicherbuch bleibt der Betriebssystemcache aktiv. Das schützt gegen den Abbruch des Prozesses. Ein Stromausfall ist nicht abgedeckt. Bei der Wiederaufnahme offener Zeitfenster wird eine korrekte Systemuhr vorausgesetzt.
+
+Die erste verkürzte Zeitbuchung verändert das Format des Zeitbuchs. Vor einer Rückkehr zu r11 oder älter alle Modellprozesse beenden und den Datenbestand getrennt sichern. Frühere Versionen können die verkürzte Buchung nicht lesen und kennen die neuen Plätze nicht.

@@ -2,7 +2,9 @@
 mod budget;
 mod learn;
 mod ledger;
+pub mod leitung;
 mod plan;
+mod prozess;
 use interprocess::local_socket::{prelude::*, GenericNamespaced, ListenerOptions, Stream};
 use memmap2::{Mmap, MmapMut};
 pub use plan::{Job, Plan};
@@ -41,6 +43,8 @@ pub struct Card {
     pub total: u64,
     pub load: u64,
     pub display: bool,
+    /// Gerätekennung des Treibers, 0 falls unbekannt.
+    pub uuid: u128,
 }
 pub type Frame = [u64; 8];
 const VERSION: u64 = 3;
@@ -227,10 +231,10 @@ impl Core {
     fn dispatch(&mut self, id: u64, f: Frame) -> io::Result<Frame> {
         let r = self.book.dispatch(id, f, &self.cards, self.stamp)?;
         // Warm und resume ändern keines der veröffentlichten Felder.
-        if f[0] == 0 {
+        if matches!(f[0], 0 | 14) {
             self.sampled = None
         }
-        if matches!(f[0], 0 | 1 | 3) || (matches!(f[0], 2 | 5) && r[0] == 0) {
+        if matches!(f[0], 0 | 1 | 3 | 14) || (matches!(f[0], 2 | 5 | 10) && r[0] == 0) {
             publish(&mut self.map, &self.cards, self.stamp, &self.book)
         }
         Ok(r)
@@ -240,7 +244,7 @@ impl Core {
             return Err(io::Error::other("Dienst angehalten"));
         }
         let needs_sensor = matches!(f[0], 1 | 3)
-            || (f[0] == 2
+            || (matches!(f[0], 2 | 10)
                 && !self
                     .sampled
                     .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(250)));
@@ -276,16 +280,27 @@ impl Core {
         Ok(())
     }
 }
+fn erlaubt(version: u64, op: u64) -> bool {
+    matches!((version, op), (3, 1..=9) | (4, 10..=13))
+}
 fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
     let h = read(&mut s)?;
-    if h[..2] != [0, VERSION] {
+    // Protokoll 4 ergänzt 3 und lässt dessen Aufrufe unverändert.
+    let version = h[1];
+    if h[0] != 0 || !(VERSION..=4).contains(&version) {
         return Ok(());
     }
-    write(&mut s, [0, VERSION, epoch, id, 0, 0, 0, 0])?;
+    write(&mut s, [0, version, epoch, id, 0, 0, 0, 0])?;
     let (ack, rx) = mpsc::sync_channel(1);
     while let Ok(f) = read(&mut s) {
         if f[0] == 0 {
             break;
+        }
+        if !erlaubt(version, f[0]) {
+            if write(&mut s, [1, 0, 0, 0, 0, 0, 0, 0]).is_err() {
+                break;
+            }
+            continue;
         }
         let result = {
             let mut c = core.lock().map_err(|_| io::Error::other("Planer"))?;
@@ -302,6 +317,9 @@ fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
             Some(r) => r,
             None => rx.recv().map_err(io::Error::other)?,
         };
+        if f[0] == 11 && reply[0] == 0 {
+            watch(&core, id, f[1] as u32, reply[1]);
+        }
         if write(&mut s, reply).is_err() {
             break;
         }
@@ -311,6 +329,18 @@ fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
         c.dispatch(id, [0; 8])?;
     }
     Ok(())
+}
+/// Meldet das Ende eines Modellprozesses als Ereignis, ohne Abfragetakt.
+fn watch(core: &Shared, id: u64, pid: u32, start: u64) {
+    let core = core.clone();
+    thread::spawn(move || {
+        prozess::warten(pid, start);
+        let Ok(mut c) = core.lock() else { return };
+        if !c.failed && c.dispatch(id, [14, 0, 0, 0, 0, 0, 0, 0]).is_err() {
+            c.failed = true;
+            let _ = c.sensor.try_send(());
+        }
+    });
 }
 pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<()> {
     fs::create_dir_all(&dir)?;
@@ -350,6 +380,7 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
     }
 
     publish(&mut map, &cards, stamp, &book);
+    let owners = book.besitzer();
     let (sensor, requests) = mpsc::sync_channel(1);
     let state = std::sync::Arc::new(std::sync::Mutex::new(Core {
         sensor,
@@ -362,6 +393,9 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
         failed: false,
     }));
     let shared = state.clone();
+    for (id, pid, start) in owners {
+        watch(&shared, id, pid, start);
+    }
     fs::write(dir.join("adresse"), name)?;
     thread::spawn(move || {
         for (i, conn) in listener.incoming().enumerate() {
@@ -446,4 +480,11 @@ fn sensor_blockiert_keine_buchung() -> io::Result<()> {
     drop(core);
     drop(guard);
     fs::remove_dir_all(dir)
+}
+#[test]
+fn version_begrenzt_aufrufe() {
+    for op in 0..=15 {
+        assert_eq!(erlaubt(3, op), (1..=9).contains(&op));
+        assert_eq!(erlaubt(4, op), (10..=13).contains(&op));
+    }
 }

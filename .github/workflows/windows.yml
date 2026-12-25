@@ -26,6 +26,7 @@ jobs:
       - run: cargo test --locked --all-targets
       - run: call tools\latenz.cmd
       - run: cargo test --release --locked --test dienst warme_zusage -- --nocapture
+      - run: call tools\leitung.cmd
       - name: Zwei simulierte GPUs · keine Veröffentlichung
         run: |
           call tools.cmd || exit /b 1

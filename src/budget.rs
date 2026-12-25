@@ -51,6 +51,14 @@ impl Budget {
             let [model, start, end] = v[..] else {
                 return Err(io::Error::other("Zeitbuch beschädigt"));
             };
+            // Gleicher Beginn: Das Fenster wurde mit der tatsächlichen Dauer geschlossen.
+            if let Some(v) = b.history.get_mut(&model).and_then(|h| h.last_mut()) {
+                if v.0 == start && end > start {
+                    v.1 = end;
+                    b.origin = b.origin.max(end);
+                    continue;
+                }
+            }
             if !b.fits(model, start, end.saturating_sub(start)) {
                 return Err(io::Error::other("Zeitfolge ungültig"));
             }
@@ -106,6 +114,48 @@ impl Budget {
         h.retain(|&(_, b)| b > t.saturating_sub(WINDOW));
         h.push((t, end));
         Ok(end)
+    }
+    /// Ersetzt die volle Buchung durch die tatsächliche Dauer. Erst nach belegtem Stillstand.
+    pub fn close(&mut self, m: u64, start: u64, end: u64) -> io::Result<()> {
+        self.log
+            .write_all(format!("{m} {start} {end}\n").as_bytes())?;
+        if let Some(v) = self.history.get_mut(&m).and_then(|h| h.last_mut()) {
+            if v.0 == start {
+                v.1 = end;
+            }
+        }
+        Ok(())
+    }
+    /// Größte jetzt mögliche Dauer bis zum Wunsch, 0 ohne Restzeit.
+    pub fn rest(&self, m: u64, t: u64, wunsch: u64) -> u64 {
+        let (mut ja, mut nein) = (0, wunsch.min(LIMIT) + 1);
+        while nein - ja > 1 {
+            let d = ja + (nein - ja) / 2;
+            if self.fits(m, t, d) {
+                ja = d
+            } else {
+                nein = d
+            }
+        }
+        ja
+    }
+    /// Zeit, bis diese Dauer wieder möglich ist.
+    pub fn warten(&self, m: u64, t: u64, dauer: u64) -> u64 {
+        let ende = self
+            .history
+            .get(&m)
+            .and_then(|h| h.last())
+            .map_or(0, |v| v.1.saturating_sub(t));
+        let (mut nein, mut ja) = (0, ende + WINDOW);
+        while ja - nein > 1 {
+            let w = nein + (ja - nein) / 2;
+            if self.fits(m, t + w, dauer) {
+                ja = w
+            } else {
+                nein = w
+            }
+        }
+        ja
     }
 }
 #[test]
