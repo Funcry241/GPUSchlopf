@@ -35,3 +35,35 @@ jobs:
           mkdir target\alt
           tar -xf target\r3.tar -C target\alt || exit /b 1
           python -X utf8 tests/mock/windows.py
+
+  quelle-r15:
+    name: r15 Quellarchiv
+    needs: windows
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'r15: Abschluss ')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Quellcode aus dem geprüften Commit archivieren
+        run: |
+          set -euo pipefail
+          zip=GPUSchlopf-r15-Quellcode.zip
+          git archive --format=zip --prefix=GPUSchlopf-r15/ -o "$zip" "$GITHUB_SHA"
+          unzip -tq "$zip"
+          unzip -Z1 "$zip" > dateien.txt
+          if grep -Eiv '(/$|\.(rs|toml|lock|md|cmd|txt|py|yml|gitignore)$)' dateien.txt; then exit 1; fi
+          for name in '.cargo/config.toml' 'Dienst starten.cmd' 'Bilanz anzeigen.cmd' LIESMICH.txt Cargo.lock Cargo.toml src/main.rs; do
+            grep -Fxq "GPUSchlopf-r15/$name" dateien.txt
+          done
+          sha256sum "$zip" | tee summe.txt
+          printf 'Quellcode für den lokalen, hardwareoptimierten Build. Archiv entpacken und LIESMICH.txt lesen.\n\nGeprüfter Commit %s\n\nSHA-256\n\n' "$GITHUB_SHA" > hinweise.md
+          sed 's/^/    /' summe.txt >> hinweise.md
+      - name: Quellarchiv als r15 veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create r15 GPUSchlopf-r15-Quellcode.zip --target "$GITHUB_SHA" --title "GPUSchlopf r15 · Quellcode" --notes-file hinweise.md
+          gh release view r15 --json url,assets,tagName

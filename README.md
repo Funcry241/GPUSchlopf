@@ -1,6 +1,8 @@
-# GPUSchlopf r14
+# GPUSchlopf r15
 
-Vor dem Wechsel von r12 alle Modellprozesse regulär beenden. [Kühlpause, Zusatzzeit und Wiederanlauf](DIENST.md) beachten.
+[Probelauf](LIESMICH.txt) · r15 enthält ausschließlich Quellcode, Buildskripte und Dokumentation. Dienst starten.cmd baut vor dem Start lokal im optimierten Release-Profil.
+
+Vor dem Wechsel alle Modellprozesse regulär beenden. [Kühlpause, Zusatzzeit und Wiederanlauf](DIENST.md) beachten.
 
 ## Kartenbilanz ab r14
 
@@ -128,7 +130,7 @@ Quellkopien beider Revisionen den Namen der Umgebungsvariable für das
 NVML-Ersatzverzeichnis. Der reguläre Build bleibt unverändert. Auf dem
 Zielrechner verwendet der Vergleich die echten Treiberpfade.
 
-## Zeitvergleich r13 und r14
+## Zeitvergleich r14 und r15
 
 Im Repository unter Windows mit vollständiger Git-Historie ausführen.
 
@@ -136,13 +138,13 @@ Im Repository unter Windows mit vollständiger Git-Historie ausführen.
 .\tools\latenz.cmd
 ~~~
 
-Vier Messläufe je Revision in wechselnder Reihenfolge auf demselben Rechner. Der Befehl baut die Bibliothek aus r13 (09e5065) und dem aktuellen Stand mit identischem Prüfprogramm und nativen Release-Einstellungen. Alle Prozesse laufen nacheinander. Die Probe simuliert zwei Karten. Gemessen werden 2.000 vollständige Zusagen mit bestätigter Freigabe und 800 Reaktivierungen eines geladenen Modells nach jeweils 11 ms Pause pro Revision. Das p99 wird aus allen Einzelmessungen je Revision berechnet. Pausen und die anschließende Rückmeldung warm() zählen nicht zur Reaktivierungszeit. Zyklus umfasst beide Aufrufe einschließlich der Rückmeldung. Es werden keine Modelle geladen. Die Zahlen hängen auch vom Aufwecken der Windows-Threads ab.
+Vier Messläufe je Revision in wechselnder Reihenfolge auf demselben Rechner. Der Befehl baut die Bibliothek aus r14 (558f468) und dem aktuellen Stand mit identischem Prüfprogramm und nativen Release-Einstellungen. Alle Prozesse laufen nacheinander. Die Probe simuliert zwei Karten. Gemessen werden 2.000 vollständige Zusagen mit bestätigter Freigabe und 800 Reaktivierungen eines geladenen Modells nach jeweils 11 ms Pause pro Revision. Das p99 wird aus allen Einzelmessungen je Revision berechnet. Pausen und die anschließende Rückmeldung warm() zählen nicht zur Reaktivierungszeit. Zyklus umfasst beide Aufrufe einschließlich der Rückmeldung. Es werden keine Modelle geladen. Die Zahlen hängen auch vom Aufwecken der Windows-Threads ab.
 
 ## DepotSchlopf und Ollama ab r12
 
 Der [Vertrag für Protokoll 4](DIENST.md) beschreibt die vier Aufrufe für einen getrennten Modellprozess. Bereits vorhandene Clients mit Protokoll 3 bleiben lauffähig. Das Beispiel papier ist weiterhin ein Client der älteren Version. Der neue Weg wird direkt in DepotSchlopf eingebunden.
 
-Unter Windows vergleicht der folgende Befehl r13 und r14 mit denselben simulierten Messwerten, je zweimal in umgekehrter Reihenfolge. Zuerst prüft eine simulierte Stunde mit konkurrierenden Modellprozessen die tatsächlich gewährten Arbeitssekunden. Pro Durchlauf misst er 2.000 Paare aus rechnen und fertig sowie 200 Platzanfragen. Keine Inferenz, keine Installation und keine Änderung am laufenden Dienst.
+Unter Windows vergleicht der folgende Befehl r14 und r15 mit denselben simulierten Messwerten, je zweimal in umgekehrter Reihenfolge. Zuerst prüft eine simulierte Stunde mit konkurrierenden Modellprozessen die tatsächlich gewährten Arbeitssekunden. Pro Durchlauf misst er 2.000 Paare aus rechnen und fertig sowie 200 Platzanfragen. Keine Inferenz, keine Installation und keine Änderung am laufenden Dienst.
 
 ~~~powershell
 .\tools\leitung.cmd

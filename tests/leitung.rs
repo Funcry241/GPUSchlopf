@@ -43,7 +43,7 @@ fn anfragen(heim: &Path, mib: &[u64]) -> Result<Platz, Absage> {
     use std::os::{linux::net::SocketAddrExt, unix::net};
     let name = std::fs::read(heim.join(".gpuschlopf/adresse")).unwrap();
     let ziel = net::SocketAddr::from_abstract_name(name).unwrap();
-    Platz::ueber(net::UnixStream::connect_addr(&ziel).unwrap(), mib)
+    Platz::ueber(net::UnixStream::connect_addr(&ziel).unwrap(), mib, 0, 0, 0)
 }
 
 #[test]

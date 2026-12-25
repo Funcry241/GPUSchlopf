@@ -1,0 +1,33 @@
+GPUSchlopf r15 – Probelauf unter Windows x64
+
+Dieses Paket enthält Quellcode. Die EXE entsteht ausschließlich lokal auf
+dem Zielrechner. Rust Stable für MSVC und die C++-Buildtools mit Windows SDK
+müssen installiert sein. Beim ersten Bau benötigt Cargo die Abhängigkeiten.
+
+Vor dem Test
+Spechts Prüfung abwarten. Die DepotSchlopf-Version mit der Anbindung aus
+PR 799 muss zusammengeführt und installiert sein. Bei laufendem älterem
+Dienst zuerst DepotSchlopf und seine Modelle normal beenden, dann den
+alten Dienst mit Strg+C stoppen. Alle anderen Arbeiten speichern.
+Eine Papieranalyse ohne Echtgeldhandel verwenden.
+
+1. Quellarchiv vollständig in einen eigenen Ordner entpacken. Die Datei
+   .cargo\config.toml muss enthalten sein. "Dienst starten.cmd" öffnen.
+   Das Skript baut mit dem nativen Release-Profil und startet den Dienst.
+   Das Fenster offen lassen.
+2. DepotSchlopf starten und eine lokale Analyse abwarten. Bis zu ihrem
+   nächsten regulären Start können 30 Minuten vergehen.
+3. "Bilanz anzeigen.cmd" im selben Ordner öffnen. Für die verwendete
+   PCI-Karte müssen mehr als null Zusagen stehen. Karte und Wert notieren.
+4. Während einer laufenden lokalen Papieranalyse Windows neu starten.
+5. Nach dem Anmelden im selben Ordner die Schritte 1 bis 3 wiederholen.
+   Die Zähler beginnen mit jedem Dienststart neu. Eine neue Zusage für
+   dieselbe Karte und ein fertiges Analyseergebnis bestätigen den Probelauf.
+
+Wenn möglich, die Schritte 4 und 5 mit Herunterfahren und Einschalten
+wiederholen, um den Windows-Schnellstart getrennt zu prüfen.
+
+Bei Fehlern Schritt, Uhrzeit, Startreihenfolge, Dienstmeldung und Bilanz
+notieren. Keine Daten im GPUSchlopf-Datenordner löschen. Für die Rückkehr
+zum bisherigen Betrieb DepotSchlopf und die Modelle normal schließen,
+GPUSchlopf mit Strg+C beenden und DepotSchlopf ohne Dienst starten.

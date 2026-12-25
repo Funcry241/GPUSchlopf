@@ -99,3 +99,7 @@ Protokoll 3, Aufruf 15 mit PCI in Wort 1 liest die Bilanz seit Dienststart. Antw
 Platz::anfragen_mit_takt nimmt zusätzlich die Zeit bis zur nächsten eigenen Anfrage entgegen. Bei Modell- und Projektkennung ungleich null kann Wort 7 von Aufruf 10 dafür 1 bis 300000 ms enthalten. Null behält die normale Gültigkeit. Ein abgelehnter Wunsch mit Termin wirkt frühestens 20 s vor dem nächsten Versuch und verfällt 5 s danach. Vorher darf ein anderes Projekt die Karte nutzen. Weder Timer noch selbständige Wiederholung. Bei einem noch laufenden langen Paket oder verzögertem Entladen kann der Termin verpasst werden. Die Stundensimulation misst fertige 20-s-Pakete, keine inhaltlich geprüften Depot-Belege.
 
 Auf geöffneter Leitung ergibt eine unterbrochene Begrüßung Verloren und eine falsche Version Ungueltig. Der gewählte Index muss im Angebot liegen, die bestätigte Größe zum Index passen und die Gerätekennung vorhanden sein. Pause enthält die Dauer. Die Umsetzung einer Wiederanfrage und die Auswertung einer vollständigen Modellantwort bleiben beim Projekt.
+
+## r15
+
+Für den Windows-Nachweis prüft die CI zusätzlich die nicht vorhandene Sitzung 0x7fff_fff0. Die Anfragen auf der geöffneten Leitung nutzen denselben Einstieg wie die Testgegenstelle. Beim Übernehmen der unveränderten Datei src/leitung.rs müssen Testgegenstellen Platz::ueber(leitung, groessen, 0, 0, 0) aufrufen. Die drei letzten Werte sind Modell, Projekt und Zeit bis zum nächsten Versuch in Millisekunden. Am Drahtformat und an Platz::anfragen ändert sich nichts.
