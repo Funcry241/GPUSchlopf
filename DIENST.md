@@ -112,3 +112,19 @@ Ein Projekt darf `gpuschlopf.exe --dienst` selbst starten, ohne Konsolenfenster 
 | 4 | Start gescheitert: Datenbestand, Rechte oder Pipe | nein, stderr anzeigen und klären lassen |
 
 Ein Abbruch durch panic hat einen anderen Rückgabewert und gilt wie 1. Ein einzelner Client kann den Dienst nicht mehr anhalten. Rahmen mit falschen Werten oder ohne Sperrdatei werden abgelehnt. Nur Fehler beim Schreiben der Bücher halten ihn an.
+
+### Modellprozesse in der Bilanz
+
+`--bilanz` zeigt zusätzlich die seit Dienststart bestätigten Speicherplätze,
+Prozessanmeldungen, Rechenzusagen und Abschlüsse aller Protokoll-4-Clients.
+Ein Platz kann mehrere Rechenschritte haben. Eine Zusage belegt noch keine
+Modellantwort. Bei Ablehnungen steht der letzte Grund unter den Summen.
+Nur eine gestiegene Ablehnungszahl belegt eine neue Ablehnung. Bei parallelen
+Clients ist keine Zuordnung zu einem einzelnen Projekt möglich. Verbindungen,
+die vor einer Entscheidung abbrechen, erscheinen nicht als Ablehnung.
+
+Protokoll 3, Aufruf 16, liefert Status, vier Erfolgszähler in der Reihenfolge
+10 bis 13, Ablehnungszahl, zuletzt abgelehnten Aufruf und Grund. Ältere
+Dienste kennen diesen optionalen Aufruf nicht. Die Antwort an Modellclients
+bleibt unverändert. Die Zähler liegen nur im Arbeitsspeicher. Das Auslesen
+startet weder eine Treibermessung noch ein Modell.

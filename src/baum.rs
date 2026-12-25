@@ -1,5 +1,13 @@
 //! Ein Job je gemeldetem Windows-Modellserver. Kein Beenden fremder Prozesse.
 use std::io;
+#[derive(Debug)]
+pub(crate) struct KindAusserhalb;
+impl std::fmt::Display for KindAusserhalb {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Kind außerhalb des Jobs")
+    }
+}
+impl std::error::Error for KindAusserhalb {}
 
 #[cfg(not(windows))]
 pub struct Baum(u32, u64);
@@ -140,7 +148,7 @@ mod win {
                                 Err(_) => true,
                             };
                             if jung && !self.enthaelt(&child)? {
-                                return Err(io::Error::other("Kind außerhalb des Jobs"));
+                                return Err(io::Error::other(KindAusserhalb));
                             }
                         }
                     }

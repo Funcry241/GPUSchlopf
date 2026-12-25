@@ -2,6 +2,7 @@
 mod baum;
 mod boot;
 mod budget;
+mod diagnose;
 mod learn;
 mod ledger;
 pub mod leitung;
@@ -325,7 +326,7 @@ impl Core {
     }
 }
 fn erlaubt(version: u64, op: u64) -> bool {
-    matches!((version, op), (3, 1..=9 | 15) | (4, 10..=13))
+    matches!((version, op), (3, 1..=9 | 15 | 16) | (4, 10..=13))
 }
 fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
     let h = read(&mut s)?;
@@ -581,8 +582,11 @@ fn sensor_blockiert_keine_buchung() -> io::Result<()> {
 }
 #[test]
 fn version_begrenzt_aufrufe() {
-    for op in 0..=15 {
-        assert_eq!(erlaubt(3, op), (1..=9).contains(&op) || op == 15);
+    for op in 0..=17 {
+        assert_eq!(
+            erlaubt(3, op),
+            (1..=9).contains(&op) || matches!(op, 15 | 16)
+        );
         assert_eq!(erlaubt(4, op), (10..=13).contains(&op));
     }
 }
