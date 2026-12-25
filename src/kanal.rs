@@ -6,7 +6,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::{
     atomic::{
         AtomicBool,
-        Ordering::{Acquire, Relaxed, Release},
+        Ordering::{AcqRel, Acquire, Relaxed, Release},
     },
     Arc,
 };
@@ -26,8 +26,13 @@ use windows::{
         },
     },
 };
-pub(super) const KENNUNG: u64 = 0x475055180001;
-const SIZE_MAP: usize = 9 * 8;
+pub(super) const KENNUNG: u64 = 0x475055180002;
+// Das letzte Wort entscheidet, wer zuerst da war. Ein Signal wird genau
+// dann erzeugt, wenn der Client wirklich auf das Ereignis wartet.
+const FRAGE: u64 = 0;
+const WARTET: u64 = 1;
+const FERTIG: u64 = 2;
+const SIZE_MAP: usize = 10 * 8;
 
 struct Sicht(MEMORY_MAPPED_VIEW_ADDRESS);
 // SAFETY: Die Sicht ist prozessweit gültig. Ausschließlich ausgerichtete
@@ -44,10 +49,10 @@ impl Drop for Sicht {
     }
 }
 impl Sicht {
-    fn worte(&self) -> &[AtomicU64; 9] {
+    fn worte(&self) -> &[AtomicU64; 10] {
         // SAFETY: MapViewOfFile liefert seitenausgerichtete SIZE_MAP Bytes.
         // Die Lebenszeit der Referenz ist auf die Sicht beschränkt.
-        unsafe { &*self.0.Value.cast::<[AtomicU64; 9]>() }
+        unsafe { &*self.0.Value.cast::<[AtomicU64; 10]>() }
     }
 }
 struct Objekte {
@@ -137,7 +142,7 @@ pub(super) struct Kanal {
 impl Kanal {
     fn senden(&mut self, f: Frame) {
         let w = self.obj.sicht.worte();
-        for (wort, x) in w[1..].iter().zip(f) {
+        for (wort, x) in w[1..9].iter().zip(f) {
             wort.store(x, Relaxed);
         }
         self.folge = self.folge.wrapping_add(1);
@@ -152,16 +157,35 @@ impl Kanal {
         Ok(std::array::from_fn(|i| w[i + 1].load(Relaxed)))
     }
     pub fn ruf(&mut self, f: Frame) -> io::Result<Frame> {
+        // Nur für kurze Buchungen. Kein aktives Warten auf Sensoren,
+        // Verbindungen oder nach bereits empfangenen Antworten.
+        let kurz = matches!(f[0], 2 | 4 | 5 | 7);
+        self.obj.sicht.worte()[9].store(if kurz { FRAGE } else { WARTET }, Relaxed);
         self.senden(f);
-        // SAFETY: Beide Auto-Reset-Ereignisse sind gültig und verschieden.
-        warte(unsafe {
-            SignalObjectAndWait(
-                griff(&self.obj.frage),
-                griff(&self.obj.antwort),
-                3000,
-                false,
-            )
-        })?;
+        let frage = griff(&self.obj.frage);
+        let antwort = griff(&self.obj.antwort);
+        if kurz {
+            let start = std::time::Instant::now();
+            // SAFETY: Der eigene Griff ist bis nach dem Aufruf gültig.
+            unsafe { SetEvent(frage) }.map_err(fehler)?;
+            let status = &self.obj.sicht.worte()[9];
+            while status.load(Acquire) == FRAGE
+                && start.elapsed() < std::time::Duration::from_micros(25)
+            {
+                std::hint::spin_loop();
+            }
+            match status.compare_exchange(FRAGE, WARTET, AcqRel, Acquire) {
+                Ok(_) => {
+                    // SAFETY: Der Antwortgriff lebt bis nach dem Warten.
+                    warte(unsafe { WaitForSingleObject(antwort, 3000) })?;
+                }
+                Err(FERTIG) => {}
+                Err(_) => return Err(io::Error::other("Ungültiger Kanalzustand")),
+            }
+        } else {
+            // SAFETY: Beide Auto-Reset-Ereignisse sind gültig und verschieden.
+            warte(unsafe { SignalObjectAndWait(frage, antwort, 3000, false) })?;
+        }
         self.holen()
     }
 }
@@ -176,8 +200,14 @@ impl Transport for Kanal {
     }
     fn sende(&mut self, r: Frame) -> io::Result<()> {
         self.senden(r);
-        // SAFETY: Der Kanal hält den Griff bis zum Ende dieses Aufrufs.
-        unsafe { SetEvent(griff(&self.obj.antwort)) }.map_err(fehler)
+        match self.obj.sicht.worte()[9].swap(FERTIG, AcqRel) {
+            FRAGE => Ok(()),
+            WARTET => {
+                // SAFETY: Der Kanal hält den Griff bis zum Ende dieses Aufrufs.
+                unsafe { SetEvent(griff(&self.obj.antwort)) }.map_err(fehler)
+            }
+            _ => Err(io::Error::other("Ungültiger Antwortzustand")),
+        }
     }
 }
 pub fn client(s: &mut Stream, reply: Frame) -> io::Result<Option<Kanal>> {
@@ -259,7 +289,13 @@ fn folge_antwort_und_abbruch() -> io::Result<()> {
     };
     let arbeit = thread::spawn(move || -> io::Result<()> {
         for i in 1..=2000 {
-            assert_eq!(server.empfang()?, [i; 8]);
+            let op = if i % 3 == 0 { 1 } else { 7 };
+            let mut f = [i; 8];
+            f[0] = op;
+            assert_eq!(server.empfang()?, f);
+            if i % 199 == 0 {
+                thread::sleep(std::time::Duration::from_millis(1));
+            }
             server.sende([i + 1; 8])?;
         }
         assert_eq!(
@@ -269,7 +305,9 @@ fn folge_antwort_und_abbruch() -> io::Result<()> {
         Ok(())
     });
     for i in 1..=2000 {
-        assert_eq!(client.ruf([i; 8])?, [i + 1; 8]);
+        let mut f = [i; 8];
+        f[0] = if i % 3 == 0 { 1 } else { 7 };
+        assert_eq!(client.ruf(f)?, [i + 1; 8]);
     }
     obj.stop();
     arbeit.join().unwrap()?;

@@ -132,12 +132,17 @@ startet weder eine Treibermessung noch ein Modell.
 ### r18 · Windows-Ereigniskanal für Protokoll 3
 
 Client und Dienst signalisieren ihre Unterstützung über das dritte Wort im
-Gruß und das fünfte Wort in der Antwort (0x475055180001). Die beiden folgenden
+Gruß und das fünfte Wort in der Antwort (0x475055180002). Die beiden folgenden
 Worte enthalten die gemeinsame Objektkennung. Erst eine beidseitige Bestätigung
 über die Pipe schaltet um. Scheitert der Aufbau vor der Umschaltung, handeln
 beide Seiten die Pipe aus. Ohne gemeinsames Angebot läuft der alte Ablauf.
 
-Jede Verbindung hat einen eigenen 64-Byte-Rahmen mit vorangestellter Folgenummer.
+Jede Verbindung hat einen eigenen 64-Byte-Rahmen mit vorangestellter Folgenummer
+und einem Zustandswort. Der Client prüft bei den kurzen Aufrufen 2, 4, 5 und 7
+die Antwort bis zu 25 µs aktiv. Danach wartet er auf das Ereignis. Ein atomarer
+Wechsel entscheidet, ob ein Wecksignal nötig ist. Die übrigen Aufrufe warten sofort.
+Bei einem Paar sind damit bis zu 50 µs aktive Wartezeit vorgesehen, entsprechend
+0,5 Prozent eines CPU-Kerns bei 100 Paaren pro Sekunde, ohne Betriebssystemkosten.
 Die Gegenseite prüft die Nummer nach jedem Wecken. Es gibt höchstens eine offene
 Anfrage. Die Pipe bleibt als unabhängige Abbruchmeldung offen. Ein zusätzlicher
 Thread pro aktiver Verbindung wartet ohne Abfragetakt. Bei ausbleibender Antwort
