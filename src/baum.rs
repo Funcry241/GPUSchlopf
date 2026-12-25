@@ -236,4 +236,98 @@ mod win {
             }
         }
     }
+
+    /// Nur Diagnose: Warum lehnt neu() einen gerade gestarteten Server ab?
+    #[test]
+    fn diagnose_anmeldung() {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        fn kinder(pid: u32, start: u64) -> String {
+            let mut e = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut aus = String::new();
+            unsafe {
+                let h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).unwrap();
+                let _s = OwnedHandle::from_raw_handle(h.0);
+                let mut ok = Process32FirstW(h, &mut e).is_ok();
+                while ok {
+                    if e.th32ParentProcessID == pid {
+                        let n = String::from_utf16_lossy(&e.szExeFile);
+                        let t = crate::prozess::start(e.th32ProcessID);
+                        let alter = match &t {
+                            Ok(Some(t)) if *t < start => "aelter".to_string(),
+                            Ok(Some(_)) => "juenger".to_string(),
+                            x => format!("{x:?}"),
+                        };
+                        aus += &format!("[{} {alter}]", n.trim_end_matches('\0'));
+                    }
+                    ok = Process32NextW(h, &mut e).is_ok();
+                }
+            }
+            aus
+        }
+        // Waisen: Prozesse, deren Eltern-PID frei ist und neu vergeben werden kann.
+        let (mut waisen, mut zu) = (0, String::new());
+        unsafe {
+            let h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).unwrap();
+            let _s = OwnedHandle::from_raw_handle(h.0);
+            let mut e = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut alle = vec![];
+            let mut ok = Process32FirstW(h, &mut e).is_ok();
+            while ok {
+                let n = String::from_utf16_lossy(&e.szExeFile);
+                alle.push((
+                    e.th32ProcessID,
+                    e.th32ParentProcessID,
+                    n.trim_end_matches('\0').to_string(),
+                ));
+                ok = Process32NextW(h, &mut e).is_ok();
+            }
+            for (pid, ppid, n) in &alle {
+                if *ppid != 0 && !alle.iter().any(|a| a.0 == *ppid) {
+                    waisen += 1;
+                    if let Err(e) = prozess(*pid, false) {
+                        zu += &format!("[{n}: {e}]");
+                    }
+                }
+            }
+        }
+        println!("DIAG Waisen {waisen}, davon nicht zu oeffnen: {zu}");
+        for (name, flags, warten, anzahl) in [
+            ("geerbte Konsole, sofort", 0u32, 0u64, 4000),
+            ("CREATE_NO_WINDOW, sofort", 0x0800_0000, 0, 300),
+            ("CREATE_NO_WINDOW, nach 100 ms", 0x0800_0000, 100, 30),
+            ("DETACHED_PROCESS, nach 100 ms", 0x0000_0008, 100, 30),
+        ] {
+            let mut arten = std::collections::BTreeMap::<String, u32>::new();
+            for _ in 0..anzahl {
+                let mut k = Command::new("findstr")
+                    .arg("x")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .creation_flags(flags)
+                    .spawn()
+                    .unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(warten));
+                let art = match crate::prozess::start(k.id()) {
+                    Ok(Some(t)) => match Baum::neu(k.id(), t) {
+                        Ok(_) => "ok".into(),
+                        Err(e) => format!("ABGELEHNT {e} Kinder {}", kinder(k.id(), t)),
+                    },
+                    x => format!("Start {x:?}"),
+                };
+                *arten.entry(art).or_default() += 1;
+                k.kill().unwrap();
+                k.wait().unwrap();
+            }
+            for (a, n) in arten {
+                println!("DIAG {name}: {n} von {anzahl}: {a}");
+            }
+        }
+    }
 }
