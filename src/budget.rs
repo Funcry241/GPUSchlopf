@@ -89,7 +89,7 @@ impl Budget {
         if let Some((_, end)) = self.history.get_mut(&model).and_then(|h| h.last_mut()) {
             if t > *end {
                 self.log.write_all(format!("+ {model} {t}\n").as_bytes())?;
-                self.log.sync_data()?;
+
                 *end = t
             }
         }
@@ -101,7 +101,7 @@ impl Budget {
         }
         let end = t + d;
         self.log.write_all(format!("{m} {t} {end}\n").as_bytes())?;
-        self.log.sync_data()?;
+
         let h = self.history.entry(m).or_default();
         h.retain(|&(_, b)| b > t.saturating_sub(WINDOW));
         h.push((t, end));

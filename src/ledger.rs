@@ -20,6 +20,8 @@ struct Lease {
 }
 pub(super) struct Ledger {
     dir: PathBuf,
+    journal: File,
+    verified: std::collections::HashSet<u64>,
     start: std::time::Instant,
     plan: Plan,
     times: learn::Times,
@@ -79,8 +81,63 @@ impl Ledger {
                 );
             }
         }
+        let path = dir.join("speicherbuch");
+        if path.try_exists()? {
+            let bytes = fs::read(&path)?;
+            // Einziger Schreiber. Nur vollständige Datensätze konnten quittiert werden.
+            for row in bytes.as_chunks::<64>().0 {
+                let [id, bus, size, baseline, model, external, allocated, tag] =
+                    std::array::from_fn(|i| {
+                        u64::from_le_bytes(row[i * 8..i * 8 + 8].try_into().unwrap())
+                    });
+                if tag != 0x47505503 || allocated > 1 || external > 1 {
+                    return Err(io::Error::other("Speicherbuch beschädigt"));
+                }
+                if size == 0 {
+                    items.remove(&id);
+                } else {
+                    items.insert(
+                        id,
+                        Lease {
+                            bus,
+                            size,
+                            baseline,
+                            model,
+                            external: external == 1,
+                            allocated: allocated == 1,
+                            state: State::Orphan,
+                            until: 0,
+                            count: 1,
+                        },
+                    );
+                }
+            }
+        }
+        // Beim Start auf offene Zusagen verkürzen. Alte Dateien erst nach
+        // vollständiger Übernahme entfernen. Ein zweiter Start ist idempotent.
+        let tmp = dir.join("speicherbuch.neu");
+        let mut compact = File::create(&tmp)?;
+        for (&id, l) in &items {
+            Self::save(&mut compact, id, l)?
+        }
+        compact.sync_data()?;
+        drop(compact);
+        fs::rename(tmp, &path)?;
+        for f in fs::read_dir(dir)? {
+            let f = f?;
+            if f.file_name()
+                .to_string_lossy()
+                .strip_prefix("zusage-")
+                .is_some_and(|s| s.parse::<u64>().is_ok())
+            {
+                fs::remove_file(f.path())?
+            }
+        }
+        let journal = File::options().append(true).open(path)?;
         Ok(Self {
             dir: dir.into(),
+            journal,
+            verified: Default::default(),
             start: std::time::Instant::now(),
             items,
             plan: Plan::default(),
@@ -94,25 +151,30 @@ impl Ledger {
             .origin
             .saturating_add(self.start.elapsed().as_millis() as u64)
     }
-    fn save(dir: &Path, id: u64, l: &Lease) -> io::Result<()> {
-        let path = dir.join(format!("tmp-{id}"));
-        let mut f = File::create(&path)?;
-        f.write_all(
-            format!(
-                "{} {} {} {} {} {}\n",
-                l.bus, l.size, l.baseline, l.model, l.external as u8, l.allocated as u8
-            )
-            .as_bytes(),
-        )?;
-        f.sync_data()?;
-        drop(f);
-        fs::rename(path, dir.join(format!("zusage-{id}")))
+    fn append(file: &mut File, frame: Frame) -> io::Result<()> {
+        let mut bytes = [0; 64];
+        for (word, n) in bytes.as_chunks_mut::<8>().0.iter_mut().zip(frame) {
+            *word = n.to_le_bytes()
+        }
+        file.write_all(&bytes)
     }
-    fn path(&self, id: u64) -> PathBuf {
-        self.dir.join(format!("zusage-{id}"))
+    fn save(file: &mut File, id: u64, l: &Lease) -> io::Result<()> {
+        Self::append(
+            file,
+            [
+                id,
+                l.bus,
+                l.size,
+                l.baseline,
+                l.model,
+                l.external as u64,
+                l.allocated as u64,
+                0x47505503,
+            ],
+        )
     }
     fn remove(&mut self, id: u64) -> io::Result<()> {
-        fs::remove_file(self.path(id))?;
+        Self::append(&mut self.journal, [id, 0, 0, 0, 0, 0, 0, 0x47505503])?;
         self.items.remove(&id);
         Ok(())
     }
@@ -180,6 +242,7 @@ impl Ledger {
                 return Ok([0; 8]);
             }
             self.ram.remove(&id);
+            self.verified.remove(&id);
             if let Some(l) = self.items.get_mut(&id) {
                 l.state = State::Orphan
             }
@@ -195,10 +258,11 @@ impl Ledger {
                 || f[6] > 1
                 || size > headroom
                 || self.items.contains_key(&id)
-                || !locked(&self.dir, id)?
+                || (!self.verified.contains(&id) && !locked(&self.dir, id)?)
             {
                 return Ok(denied);
             }
+            self.verified.insert(id);
             if self.items.values().any(|l| l.model == model)
                 || !self.budget.fits(model, stamp, f[5])
             {
@@ -274,7 +338,7 @@ impl Ledger {
                 },
             );
             let write = std::time::Instant::now();
-            Self::save(&self.dir, id, &self.items[&id])?;
+            Self::save(&mut self.journal, id, &self.items[&id])?;
             let cost = journal + write.elapsed();
             return Ok([
                 0,
@@ -299,7 +363,7 @@ impl Ledger {
                 }) =>
             {
                 l.allocated = true;
-                Self::save(&self.dir, id, l)?;
+                Self::save(&mut self.journal, id, l)?;
                 l.state = State::Occupied
             }
             4 if l.state == State::Occupied => {
@@ -445,5 +509,38 @@ fn ueberziehen_und_externer_prozess() -> io::Result<()> {
     assert_eq!(book.handle(2, f, &cards, 103000)?[0], 2);
     drop(b);
     drop(book);
+    fs::remove_dir_all(dir)
+}
+#[test]
+fn journal_neustart_ohne_wiederbelebung() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("wal-{}-{}", std::process::id(), now()));
+    fs::create_dir(&dir)?;
+    let guard = acquire(&dir, 9)?;
+    let mut book = Ledger::open(&dir)?;
+    let cards = [Card {
+        bus: 1,
+        free: 16000,
+        total: 20000,
+        ..Default::default()
+    }];
+    for m in 1..=64 {
+        assert_eq!(
+            book.handle(9, [2, 1, 1000, m, 1000, 100, 0, 0], &cards, 1)?[0],
+            0
+        );
+        book.handle(9, [5, 0, 0, 0, 0, 0, 0, 0], &cards, 1)?;
+    }
+    assert_eq!(
+        book.handle(9, [2, 1, 2500, 100, 3000, 100, 0, 0], &cards, 1)?[0],
+        0
+    );
+    book.journal.write_all(&[0; 32])?;
+    drop(book);
+    let book = Ledger::open(&dir)?;
+    assert_eq!(book.items.len(), 1);
+    assert_eq!(book.pending(1), 2500);
+    assert_eq!(book.journal.metadata()?.len(), 64);
+    drop(book);
+    drop(guard);
     fs::remove_dir_all(dir)
 }

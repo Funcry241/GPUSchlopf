@@ -298,7 +298,7 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
                     pending.push((id, f, ack));
                     continue;
                 }
-                if matches!(f[0], 0 | 5) {
+                if f[0] == 0 {
                     valid = false
                 }
                 let Ok(reply) = book.dispatch(id, f, &cards, stamp) else {
