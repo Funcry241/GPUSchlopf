@@ -1,10 +1,18 @@
-# GPUSchlopf r17
+# GPUSchlopf r18
 
-[Probelauf](LIESMICH.txt) · r17 enthält ausschließlich Quellcode, Buildskripte und Dokumentation. Dienst starten.cmd baut vor dem Start lokal im optimierten Release-Profil.
+[Probelauf](LIESMICH.txt) · r18 enthält ausschließlich Quellcode, Buildskripte und Dokumentation. Dienst starten.cmd baut vor dem Start lokal im optimierten Release-Profil.
 
 Vor dem Wechsel alle Modellprozesse regulär beenden. [Kühlpause, Zusatzzeit und Wiederanlauf](DIENST.md) beachten.
 
-`Papierlauf.cmd` prüft den vereinbarten DepotSchlopf-Stand für eine einzelne Papieranalyse und zeigt die Kartenbilanz vor und nach dem Test. Einen laufenden r17-Dienst offen lassen. Vorher den bisherigen DepotSchlopf-Dienst regulär schließen. [Voraussetzungen und Auswertung](LIESMICH.txt).
+`Papierlauf.cmd` prüft den vereinbarten DepotSchlopf-Stand für eine einzelne Papieranalyse und zeigt die Kartenbilanz vor und nach dem Test. Einen laufenden r18-Dienst offen lassen. Vorher den bisherigen DepotSchlopf-Dienst regulär schließen. [Voraussetzungen und Auswertung](LIESMICH.txt).
+
+## Ereigniskanal ab r18
+
+Unter Windows handeln neue Clients für Protokoll 3 gemeinsam genutzten Speicher
+und zwei Ereignisse mit dem Dienst aus. Dieser Weg ist für wiederholte
+Aufträge auf einer offenen Verbindung vorgesehen. Der Aufbau kostet zusätzliche
+Zeit und einen wartenden Thread pro Verbindung. Für reine Leser, ältere Partner
+und Protokoll 4 bleibt die Pipe bestehen. Siehe [Dienstvertrag](DIENST.md).
 
 ## Dauerbetrieb ab r17
 
@@ -149,7 +157,7 @@ Quellkopien beider Revisionen den Namen der Umgebungsvariable für das
 NVML-Ersatzverzeichnis. Der reguläre Build bleibt unverändert. Auf dem
 Zielrechner verwendet der Vergleich die echten Treiberpfade.
 
-## Zeitvergleich r16 und r17
+## Zeitvergleich r17 und r18
 
 Im Repository unter Windows mit vollständiger Git-Historie ausführen.
 
@@ -157,13 +165,13 @@ Im Repository unter Windows mit vollständiger Git-Historie ausführen.
 .\tools\latenz.cmd
 ~~~
 
-Vier Messläufe je Revision in wechselnder Reihenfolge auf demselben Rechner. Der Befehl baut die Bibliothek aus r16 (7d5f98a, bei fehlendem Prüfcommit f017854 wie im Protokoll ausgewiesen) und dem aktuellen Stand mit identischem Prüfprogramm und nativen Release-Einstellungen. Alle Prozesse laufen nacheinander. Die Probe simuliert zwei Karten. Gemessen werden 2.000 vollständige Zusagen mit bestätigter Freigabe und 800 Reaktivierungen eines geladenen Modells nach jeweils 11 ms Pause pro Revision. Das p99 wird aus allen Einzelmessungen je Revision berechnet. Pausen und die anschließende Rückmeldung warm() zählen nicht zur Reaktivierungszeit. Zyklus umfasst beide Aufrufe einschließlich der Rückmeldung. Es werden keine Modelle geladen. Die Zahlen hängen auch vom Aufwecken der Windows-Threads ab.
+Vier Messläufe je Revision in wechselnder Reihenfolge auf demselben Rechner. Der Befehl baut die Bibliothek aus r17 (95d3116) und dem aktuellen Stand mit identischem Prüfprogramm und nativen Release-Einstellungen. Dienst und Client laufen in getrennten Prozessen. Die Messpaare laufen nacheinander. Der einmalige Verbindungsaufbau wird getrennt ausgegeben. Die Probe simuliert zwei Karten. Gemessen werden 2.000 vollständige Zusagen mit bestätigter Freigabe und 800 Reaktivierungen eines geladenen Modells nach jeweils 11 ms Pause pro Revision. Das p99 wird aus allen Einzelmessungen je Revision berechnet. Pausen und die anschließende Rückmeldung warm() zählen nicht zur Reaktivierungszeit. Zyklus umfasst beide Aufrufe einschließlich der Rückmeldung. Es werden keine Modelle geladen. Die Zahlen hängen auch vom Aufwecken der Windows-Threads ab.
 
 ## DepotSchlopf und Ollama ab r12
 
 Der [Vertrag für Protokoll 4](DIENST.md) beschreibt die vier Aufrufe für einen getrennten Modellprozess. Bereits vorhandene Clients mit Protokoll 3 bleiben lauffähig. DepotSchlopf bindet den neuen Weg direkt ein. Das frühere Beispiel papier ist ab r16 entfernt.
 
-Unter Windows vergleicht der folgende Befehl r16 und r17 mit denselben simulierten Messwerten, je zweimal in umgekehrter Reihenfolge. Zuerst prüft eine simulierte Stunde mit konkurrierenden Modellprozessen die tatsächlich gewährten Arbeitssekunden. Pro Durchlauf misst er 2.000 Paare aus rechnen und fertig sowie 200 Platzanfragen. Keine Inferenz, keine Installation und keine Änderung am laufenden Dienst.
+Unter Windows vergleicht der folgende Befehl r17 und r18 mit denselben simulierten Messwerten, je zweimal in umgekehrter Reihenfolge. Zuerst prüft eine simulierte Stunde mit konkurrierenden Modellprozessen die tatsächlich gewährten Arbeitssekunden. Pro Durchlauf misst er 2.000 Paare aus rechnen und fertig sowie 200 Platzanfragen. Keine Inferenz, keine Installation und keine Änderung am laufenden Dienst.
 
 ~~~powershell
 .\tools\leitung.cmd

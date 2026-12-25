@@ -128,3 +128,20 @@ Protokoll 3, Aufruf 16, liefert Status, vier Erfolgszähler in der Reihenfolge
 Dienste kennen diesen optionalen Aufruf nicht. Die Antwort an Modellclients
 bleibt unverändert. Die Zähler liegen nur im Arbeitsspeicher. Das Auslesen
 startet weder eine Treibermessung noch ein Modell.
+
+### r18 · Windows-Ereigniskanal für Protokoll 3
+
+Client und Dienst signalisieren ihre Unterstützung über das dritte Wort im
+Gruß und das fünfte Wort in der Antwort (0x475055180001). Die beiden folgenden
+Worte enthalten die gemeinsame Objektkennung. Erst eine beidseitige Bestätigung
+über die Pipe schaltet um. Scheitert der Aufbau vor der Umschaltung, handeln
+beide Seiten die Pipe aus. Ohne gemeinsames Angebot läuft der alte Ablauf.
+
+Jede Verbindung hat einen eigenen 64-Byte-Rahmen mit vorangestellter Folgenummer.
+Die Gegenseite prüft die Nummer nach jedem Wecken. Es gibt höchstens eine offene
+Anfrage. Die Pipe bleibt als unabhängige Abbruchmeldung offen. Ein zusätzlicher
+Thread pro aktiver Verbindung wartet ohne Abfragetakt. Bei ausbleibender Antwort
+nach drei Sekunden oder falscher Folge wird die Verbindung unbrauchbar.
+Unklare Anfragen werden nie automatisch wiederholt. Bei unklarer Zusage bleibt
+die Prozesssperre wie bisher erhalten. Die Freigabe erfordert weiter die bestätigte
+Buchung. Die alte Leitung für getrennte Modellprozesse bleibt unverändert.

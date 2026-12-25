@@ -4,45 +4,46 @@ use std::{
     fs, io,
     path::Path,
     process::Command,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc,
-    },
     thread,
     time::{Duration, Instant},
 };
 const PAIRS: usize = 500;
 const WARM: usize = 200;
+fn dienst(dir: &Path) -> io::Result<()> {
+    // Gleiche simulierte Belegung in beiden Revisionen. Der Marker wird
+    // ausschließlich bei der Sensormessung und nur bis zur Belegung gelesen.
+    let marker = dir.join("belegt");
+    let mut free = 7000;
+    serve(dir.to_owned(), move || {
+        if free == 7000 && marker.exists() {
+            free = 6000;
+        }
+        vec![
+            Card {
+                bus: 1,
+                free,
+                total: 8192,
+                ..Default::default()
+            },
+            Card {
+                bus: 2,
+                free: 24000,
+                total: 24576,
+                ..Default::default()
+            },
+        ]
+    })
+}
 fn probe(dir: &Path) -> io::Result<()> {
-    let path = dir.to_path_buf();
-    let free = Arc::new(AtomicU64::new(7000));
-    let sensor = free.clone();
-    thread::spawn(move || {
-        serve(path, move || {
-            vec![
-                Card {
-                    bus: 1,
-                    free: sensor.load(Ordering::Acquire),
-                    total: 8192,
-                    ..Default::default()
-                },
-                Card {
-                    bus: 2,
-                    free: 24000,
-                    total: 24576,
-                    ..Default::default()
-                },
-            ]
-        })
-        .unwrap()
-    });
     for _ in 0..500 {
         if fs::metadata(dir.join("adresse")).is_ok_and(|m| m.len() > 0) {
             break;
         }
         thread::sleep(Duration::from_millis(10));
     }
+    let t = Instant::now();
     let mut c = Client::connect(dir)?;
+    let verbinden = t.elapsed().as_nanos();
     c.refresh()?;
     let mut cycles = Vec::with_capacity(WARM);
     let mut results = Vec::with_capacity(PAIRS + WARM);
@@ -56,7 +57,7 @@ fn probe(dir: &Path) -> io::Result<()> {
         results.push(dt)
     }
     assert_eq!(c.reserve(1, 1000, 1111, 2000)?[0], 0);
-    free.store(6000, Ordering::Release);
+    fs::write(dir.join("belegt"), [])?;
     assert_eq!(c.occupied()?[0], 0);
     assert_eq!(c.warm()?[0], 0);
     thread::sleep(Duration::from_millis(1020));
@@ -73,6 +74,7 @@ fn probe(dir: &Path) -> io::Result<()> {
     assert_eq!(c.release()?[0], 0);
     drop(c);
 
+    println!("{verbinden}");
     for ns in results.into_iter().chain(cycles) {
         println!("{ns}")
     }
@@ -84,18 +86,27 @@ fn p99(v: &mut [u128]) -> u128 {
 }
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() == 2 && args[0] == "--dienstprobe" {
+        return dienst(Path::new(&args[1]));
+    }
     if args.len() == 2 && args[0] == "--probe" {
         return probe(Path::new(&args[1]));
     }
     let [old] = &args[..] else {
-        return Err(io::Error::other("Pfad zur r16-Probe fehlt"));
+        return Err(io::Error::other("Pfad zur r17-Probe fehlt"));
     };
     let paths = [Path::new(old).to_path_buf(), std::env::current_exe()?];
     let mut samples = [(); 3].map(|_| [Vec::new(), Vec::new()]);
     for i in [0, 1, 1, 0, 1, 0, 0, 1] {
         let dir = std::env::temp_dir().join(format!("gpu-latenz-{}-{}", std::process::id(), now()));
         fs::create_dir(&dir)?;
+        let mut server = Command::new(&paths[i])
+            .arg("--dienstprobe")
+            .arg(&dir)
+            .spawn()?;
         let output = Command::new(&paths[i]).arg("--probe").arg(&dir).output();
+        let _ = server.kill();
+        server.wait()?;
         let _ = fs::remove_dir_all(&dir);
         let result = output?;
         if !result.status.success() {
@@ -104,7 +115,13 @@ fn main() -> io::Result<()> {
             ));
         }
         let text = String::from_utf8(result.stdout).map_err(io::Error::other)?;
-        let lines = text.lines();
+        let mut lines = text.lines();
+        let verbinden = lines
+            .next()
+            .ok_or_else(|| io::Error::other("Verbindungszeit fehlt"))?
+            .parse::<u128>()
+            .map_err(io::Error::other)?;
+        println!("r{} Verbindungsaufbau {verbinden} ns", 17 + i);
         let values = lines
             .map(str::parse::<u128>)
             .collect::<Result<Vec<_>, _>>()
@@ -121,7 +138,7 @@ fn main() -> io::Result<()> {
             samples[j][i].extend_from_slice(chunk);
             println!(
                 "r{} {} p99 {} ns",
-                16 + i,
+                17 + i,
                 ["Paar", "Warm", "Zyklus"][j],
                 p99(&mut chunk.to_vec())
             );
@@ -131,7 +148,7 @@ fn main() -> io::Result<()> {
         let ax = p99(&mut a);
         let bx = p99(&mut b);
         let k = (a.len() - 1) / 2;
-        println!("{name} je n={} | Median r16 {} ns r17 {} ns | p99 r16 {ax} ns r17 {bx} ns | Änderung {:.2} % | Ziel 100 µs {}",a.len(),a[k],b[k],100.*(bx as f64/ax as f64-1.),if bx<=100000{"erreicht"}else{"verfehlt"});
+        println!("{name} je n={} | Median r17 {} ns r18 {} ns | p99 r17 {ax} ns r18 {bx} ns | Änderung {:.2} % | Ziel 100 µs {}",a.len(),a[k],b[k],100.*(bx as f64/ax as f64-1.),if bx<=100000{"erreicht"}else{"verfehlt"});
     }
     Ok(())
 }
