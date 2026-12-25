@@ -1,4 +1,5 @@
 //! Lokale Steuerleitung. Alle Größen in MiB, Zeiten in ms.
+mod baum;
 mod budget;
 mod learn;
 mod ledger;
@@ -42,6 +43,7 @@ pub struct Card {
     pub free: u64,
     pub total: u64,
     pub load: u64,
+    pub temp: Option<u32>,
     pub display: bool,
     /// Gerätekennung des Treibers, 0 falls unbekannt.
     pub uuid: u128,
@@ -244,7 +246,7 @@ impl Core {
             return Err(io::Error::other("Dienst angehalten"));
         }
         let needs_sensor = matches!(f[0], 1 | 3)
-            || (matches!(f[0], 2 | 10)
+            || (matches!(f[0], 2 | 7 | 10 | 12)
                 && !self
                     .sampled
                     .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(250)));
@@ -318,7 +320,7 @@ fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
             None => rx.recv().map_err(io::Error::other)?,
         };
         if f[0] == 11 && reply[0] == 0 {
-            watch(&core, id, f[1] as u32, reply[1]);
+            watch(&core, id);
         }
         if write(&mut s, reply).is_err() {
             break;
@@ -331,10 +333,13 @@ fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
     Ok(())
 }
 /// Meldet das Ende eines Modellprozesses als Ereignis, ohne Abfragetakt.
-fn watch(core: &Shared, id: u64, pid: u32, start: u64) {
+fn watch(core: &Shared, id: u64) {
+    let Some(job) = core.lock().ok().and_then(|c| c.book.baum(id)) else {
+        return;
+    };
     let core = core.clone();
     thread::spawn(move || {
-        prozess::warten(pid, start);
+        job.warten();
         let Ok(mut c) = core.lock() else { return };
         if !c.failed && c.dispatch(id, [14, 0, 0, 0, 0, 0, 0, 0]).is_err() {
             c.failed = true;
@@ -393,8 +398,8 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
         failed: false,
     }));
     let shared = state.clone();
-    for (id, pid, start) in owners {
-        watch(&shared, id, pid, start);
+    for id in owners {
+        watch(&shared, id);
     }
     fs::write(dir.join("adresse"), name)?;
     thread::spawn(move || {

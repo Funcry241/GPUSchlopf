@@ -294,6 +294,7 @@ impl Session {
                     free: c.memory.as_ref().map_or(0, |m| m.free >> 20),
                     total: c.memory.as_ref().map_or(0, |m| m.total >> 20),
                     load: c.load.unwrap_or(101) as u64,
+                    temp: c.temp,
                     display: number(self.api.display, g.handle) != Some(0),
                     uuid: g.uuid,
                 }

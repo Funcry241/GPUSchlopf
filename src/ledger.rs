@@ -31,6 +31,7 @@ pub(super) struct Ledger {
     items: HashMap<u64, Lease>,
     plaetze: HashMap<u64, platz::Platz>,
     platzbuch: File,
+    baeume: HashMap<u64, std::sync::Arc<baum::Baum>>,
 }
 fn guard(dir: &Path, id: u64) -> PathBuf {
     dir.join(format!("client-{id}"))
@@ -151,6 +152,7 @@ impl Ledger {
             budget: budget::Budget::open(dir)?,
             plaetze,
             platzbuch,
+            baeume: Default::default(),
         })
         .and_then(Self::platz_nachholen)
     }
@@ -215,6 +217,18 @@ impl Ledger {
         }
         Ok(r)
     }
+    fn frei(&self, c: &Card, id: u64, t: u64) -> bool {
+        c.temp.is_some_and(|v| v < 70)
+            && !self.plan.waiting_on(c.bus, t, id)
+            && !self
+                .items
+                .iter()
+                .any(|(&other, l)| other != id && l.bus == c.bus)
+            && !self
+                .plaetze
+                .iter()
+                .any(|(&other, p)| other != id && p.bus() == c.bus)
+    }
     pub fn handle(&mut self, id: u64, f: Frame, cards: &[Card], stamp: u64) -> io::Result<Frame> {
         let [op, bus, size, model, headroom, _, _, _] = f;
         let denied = [1; 8];
@@ -275,9 +289,14 @@ impl Ledger {
                 return Ok(denied);
             }
             self.verified.insert(id);
+            let bonus = !self.budget.fits(model, stamp, f[5]);
             if self.rechnet(model)
                 || self.items.values().any(|l| l.model == model)
-                || !self.budget.fits(model, stamp, f[5])
+                || (bonus
+                    && (!self.budget.allowed(model, stamp, f[5], true)
+                        || !cards
+                            .iter()
+                            .any(|c| (bus == 0 || c.bus == bus) && self.frei(c, id, stamp))))
             {
                 self.plan.cancel(id);
                 return Ok([3, 0, 0, 0, 0, 0, 0, 0]);
@@ -292,6 +311,9 @@ impl Ledger {
                 .iter()
                 .filter(|c| c.bus != 0 && (bus == 0 || c.bus == bus))
                 .filter(|c| {
+                    if c.temp.is_some_and(|v| v >= 70) || (bonus && !self.frei(c, id, stamp)) {
+                        return false;
+                    }
                     let available = c
                         .free
                         .saturating_sub(self.pending(c.bus))
@@ -332,7 +354,7 @@ impl Ledger {
             };
             let bus = c.bus;
             let start = std::time::Instant::now();
-            let until = self.budget.charge(model, stamp, f[5])?;
+            let until = self.budget.book(model, stamp, f[5], bonus)?;
             let journal = start.elapsed();
             self.plan.grant(id, bus, model);
             self.plan.defer_model(model);
@@ -364,6 +386,23 @@ impl Ledger {
                 cost.as_nanos() as u64,
             ]);
         }
+        let mut extra = false;
+        if op == 7 {
+            if let Some(l) = self.items.get(&id).filter(|l| l.state == State::Warm) {
+                let Some(c) = cards.iter().find(|c| c.bus == l.bus) else {
+                    return Ok([3; 8]);
+                };
+                extra = !self.budget.fits(l.model, stamp, f[5]);
+                if c.temp.is_some_and(|t| t >= 70)
+                    || self.plan.pressure(l.bus, stamp)
+                    || (extra
+                        && (!self.frei(c, id, stamp)
+                            || !self.budget.allowed(l.model, stamp, f[5], true)))
+                {
+                    return Ok([3; 8]);
+                }
+            }
+        }
         let Some(l) = self.items.get_mut(&id) else {
             return Ok(denied);
         };
@@ -380,17 +419,16 @@ impl Ledger {
                 l.state = State::Occupied
             }
             4 if l.state == State::Occupied => {
-                self.budget.stop(l.model, stamp)?;
+                self.budget.pause(l.model, stamp)?;
                 l.state = State::Warm
             }
             7 if l.state == State::Warm => {
                 if self.plaetze.values().any(|p| p.rechnet(l.model))
-                    || !self.budget.fits(l.model, stamp, f[5])
                     || self.plan.must_yield(l.bus, l.model, stamp)
                 {
                     return Ok([3; 8]);
                 }
-                l.until = self.budget.charge(l.model, stamp, f[5])?;
+                l.until = self.budget.book(l.model, stamp, f[5], extra)?;
                 self.plan.grant(id, l.bus, l.model);
                 self.plan.defer_model(l.model);
                 info[4] = l.until;

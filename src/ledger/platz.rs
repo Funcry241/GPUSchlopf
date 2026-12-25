@@ -20,6 +20,9 @@ impl Platz {
     pub(super) fn rechnet(&self, modell: u64) -> bool {
         self.modell == modell
     }
+    pub(super) fn bus(&self) -> u64 {
+        self.bus
+    }
     fn lebt(&self) -> bool {
         self.pid != 0 && prozess::lebt(self.pid, self.start)
     }
@@ -145,6 +148,7 @@ impl Ledger {
             schreiben(&mut self.platzbuch, id, Platz::default())?;
         }
         self.plaetze.remove(&id);
+        self.baeume.remove(&id);
         Ok(())
     }
     /// Schließt ein offenes Fenster und berechnet die tatsächliche Dauer, auch Überziehen.
@@ -163,6 +167,11 @@ impl Ledger {
     }
     /// Lief beim Neustart noch ein Fenster, zählt die Zeit seit seinem Beginn weiter.
     pub(super) fn platz_nachholen(mut self) -> io::Result<Self> {
+        for (&id, p) in &self.plaetze {
+            if let Ok(job) = baum::Baum::wieder(p.pid, p.start) {
+                self.baeume.insert(id, std::sync::Arc::new(job));
+            }
+        }
         for p in self.plaetze.values().filter(|p| p.modell != 0) {
             let ende = p.seit.saturating_add(now().saturating_sub(p.uhr));
             self.budget.stop(p.modell, ende)?;
@@ -177,12 +186,14 @@ impl Ledger {
             .fold(0, |s, p| s.saturating_add(p.mib))
     }
     /// Prozesse, deren Ende der Dienst nach einem Neustart abwarten muss.
-    pub fn besitzer(&self) -> Vec<(u64, u32, u64)> {
-        self.plaetze
-            .iter()
-            .filter(|(_, p)| p.pid != 0)
-            .map(|(&id, p)| (id, p.pid, p.start))
-            .collect()
+    pub fn besitzer(&self) -> Vec<u64> {
+        self.baeume.keys().copied().collect()
+    }
+    pub fn baum(&self, id: u64) -> Option<std::sync::Arc<baum::Baum>> {
+        self.baeume.get(&id).cloned()
+    }
+    fn leer(&self, id: u64) -> bool {
+        self.baeume.get(&id).is_some_and(|job| job.leer())
     }
     pub(super) fn platz_abgleichen(&mut self, stamp: u64) -> io::Result<()> {
         let ids: Vec<_> = self.plaetze.keys().copied().collect();
@@ -195,7 +206,7 @@ impl Ledger {
         let Some(mut p) = self.plaetze.get(&id).copied() else {
             return Ok(());
         };
-        if p.pid == 0 || p.lebt() {
+        if p.pid == 0 || !self.leer(id) {
             return Ok(());
         }
         self.fenster_zu(&mut p, stamp)?;
@@ -239,12 +250,19 @@ impl Ledger {
                 let Ok(pid) = u32::try_from(f[1]) else {
                     return Ok(FALSCH);
                 };
-                if p.modell != 0 || p.lebt() {
+                if p.modell != 0
+                    || (p.pid != 0 && !self.leer(id))
+                    || self.plaetze.values().any(|other| other.pid == pid)
+                {
                     return Ok(FALSCH);
                 }
                 let Ok(Some(start)) = prozess::start(pid) else {
                     return Ok(FALSCH);
                 };
+                let Ok(job) = baum::Baum::neu(pid, start) else {
+                    return Ok(FALSCH);
+                };
+                self.baeume.insert(id, std::sync::Arc::new(job));
                 (p.pid, p.start) = (pid, start);
                 antwort[1] = start;
             }
@@ -262,17 +280,36 @@ impl Ledger {
                 {
                     return Ok(BELEGT);
                 }
-                if self.plan.must_yield(p.bus, modell, stamp) {
+                let Some(card) = cards.iter().find(|c| c.bus == p.bus) else {
+                    return Ok(VORRANG);
+                };
+                if card.temp.is_some_and(|v| v >= 70)
+                    || self.plan.pressure(p.bus, stamp)
+                    || self.plan.must_yield(p.bus, modell, stamp)
+                {
                     return Ok(VORRANG);
                 }
-                let zeit = self.budget.rest(modell, stamp, wunsch);
+                let mut zeit = self.budget.rest(modell, stamp, wunsch);
+                let bonus = zeit < mindest
+                    && mindest <= budget::EXTRA
+                    && self.frei(card, id, stamp)
+                    && self
+                        .budget
+                        .allowed(modell, stamp, wunsch.min(budget::EXTRA), true);
+                if bonus {
+                    zeit = wunsch.min(budget::EXTRA);
+                }
+                if zeit < mindest && self.plan.waiting_on(p.bus, stamp, id) {
+                    return Ok(VORRANG);
+                }
                 if zeit < mindest {
                     let warten = self.budget.warten(modell, stamp, mindest);
                     return Ok([3, warten, 0, 0, 0, 0, 0, 0]);
                 }
                 // Erst das volle Fenster buchen, dann rechnen. Ein Absturz
                 // dazwischen kostet Rechenzeit, schenkt aber keine.
-                antwort[2] = self.budget.charge(modell, stamp, zeit)?;
+                antwort[2] = self.budget.book(modell, stamp, zeit, bonus)?;
+                self.plan.grant(id, p.bus, modell);
                 antwort[1] = zeit;
                 (p.modell, p.seit, p.uhr) = (modell, stamp, now());
             }
@@ -298,12 +335,14 @@ impl Ledger {
                     c.free.saturating_sub(self.pending(c.bus)) >= mib.saturating_add(reserve)
                 })
                 .filter(|c| {
-                    let weicht = self.plan.must_yield(c.bus, 0, stamp);
+                    let weicht =
+                        c.temp.is_some_and(|t| t >= 70) || self.plan.must_yield(c.bus, 0, stamp);
                     vorrang |= weicht;
                     !weicht
                 })
                 .min_by_key(|c| (c.display, c.load, std::cmp::Reverse(c.free)));
             if let Some(c) = karte {
+                self.plan.served(c.bus);
                 // Ohne gemeldeten Prozess gibt es keine Rechenzeit. Deshalb genügt
                 // bis dahin das Buch im Speicher, eine Datei entsteht erst mit ihm.
                 self.plaetze.insert(
@@ -316,6 +355,23 @@ impl Ledger {
                 );
                 let (hoch, tief) = ((c.uuid >> 64) as u64, c.uuid as u64);
                 return [0, c.bus, mib, wahl as u64, hoch, tief, c.free, 0];
+            }
+        }
+        // Erst nach Prüfung sämtlicher Größen und Ausweichkarten Druck melden.
+        for c in cards.iter().filter(|c| {
+            c.bus != 0
+                && c.uuid != 0
+                && (f[1] == 0 || f[1] == c.bus)
+                && c.temp.is_none_or(|t| t < 70)
+        }) {
+            let reserve = if c.display { 1024 } else { 256 };
+            if wunsch
+                .iter()
+                .any(|&m| m != 0 && m <= c.total.saturating_sub(reserve))
+                && (self.items.values().any(|l| l.bus == c.bus)
+                    || self.plaetze.values().any(|p| p.bus == c.bus))
+            {
+                self.plan.blocked(c.bus, stamp);
             }
         }
         if vorrang {

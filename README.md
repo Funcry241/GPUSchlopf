@@ -1,4 +1,6 @@
-# GPUSchlopf r12
+# GPUSchlopf r13
+
+Vor dem Wechsel von r12 alle Modellprozesse regulär beenden. [Kühlpause, Zusatzzeit und Wiederanlauf](DIENST.md) beachten.
 
 ## Lokaler GPU-Dienst
 
@@ -116,7 +118,7 @@ Quellkopien beider Revisionen den Namen der Umgebungsvariable für das
 NVML-Ersatzverzeichnis. Der reguläre Build bleibt unverändert. Auf dem
 Zielrechner verwendet der Vergleich die echten Treiberpfade.
 
-## Zeitvergleich r11 und r12
+## Zeitvergleich r12 und r13
 
 Im Repository unter Windows mit vollständiger Git-Historie ausführen.
 
@@ -124,13 +126,13 @@ Im Repository unter Windows mit vollständiger Git-Historie ausführen.
 .\tools\latenz.cmd
 ~~~
 
-Vier Messläufe je Revision in wechselnder Reihenfolge auf demselben Rechner. Der Befehl baut die Bibliothek aus r11 (f9bcf8e) und dem aktuellen Stand mit identischem Prüfprogramm und nativen Release-Einstellungen. Alle Prozesse laufen nacheinander. Die Probe simuliert zwei Karten. Gemessen werden 2.000 vollständige Zusagen mit bestätigter Freigabe und 800 Reaktivierungen eines geladenen Modells nach jeweils 11 ms Pause pro Revision. Das p99 wird aus allen Einzelmessungen je Revision berechnet. Pausen und die anschließende Rückmeldung warm() zählen nicht zur Reaktivierungszeit. Es werden keine Modelle geladen. Die Zahlen hängen auch vom Aufwecken der Windows-Threads ab.
+Vier Messläufe je Revision in wechselnder Reihenfolge auf demselben Rechner. Der Befehl baut die Bibliothek aus r12 (39e237d) und dem aktuellen Stand mit identischem Prüfprogramm und nativen Release-Einstellungen. Alle Prozesse laufen nacheinander. Die Probe simuliert zwei Karten. Gemessen werden 2.000 vollständige Zusagen mit bestätigter Freigabe und 800 Reaktivierungen eines geladenen Modells nach jeweils 11 ms Pause pro Revision. Das p99 wird aus allen Einzelmessungen je Revision berechnet. Pausen und die anschließende Rückmeldung warm() zählen nicht zur Reaktivierungszeit. Zyklus umfasst beide Aufrufe einschließlich der Rückmeldung. Es werden keine Modelle geladen. Die Zahlen hängen auch vom Aufwecken der Windows-Threads ab.
 
 ## DepotSchlopf und Ollama ab r12
 
 Der [Vertrag für Protokoll 4](DIENST.md) beschreibt die vier Aufrufe für einen getrennten Modellprozess. Bereits vorhandene Clients mit Protokoll 3 bleiben lauffähig. Das Beispiel papier ist weiterhin ein Client der älteren Version. Der neue Weg wird direkt in DepotSchlopf eingebunden.
 
-Unter Windows vergleicht der folgende Befehl den Entwurf aus PR #1 und r12 mit denselben simulierten Messwerten, je zweimal in umgekehrter Reihenfolge. Pro Durchlauf misst er 2.000 Paare aus rechnen und fertig sowie 200 Platzanfragen. Keine Inferenz, keine Installation und keine Änderung am laufenden Dienst.
+Unter Windows vergleicht der folgende Befehl r12 und r13 mit denselben simulierten Messwerten, je zweimal in umgekehrter Reihenfolge. Pro Durchlauf misst er 2.000 Paare aus rechnen und fertig sowie 200 Platzanfragen. Keine Inferenz, keine Installation und keine Änderung am laufenden Dienst.
 
 ~~~powershell
 .\tools\leitung.cmd

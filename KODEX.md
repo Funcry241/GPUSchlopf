@@ -34,8 +34,9 @@ mit realistischem Datenumfang, einer Referenz und überprüftem Ergebnis.
 5. Rust bleibt die Grundlage. Messbare Grenzen von Rust, Bibliotheken, Treibern
    oder externen Prozessen benennen. Andere Sprachen oder native Bibliotheken vor
    dem Einsatz gemeinsam bewerten. CUDA und PTX bleiben vorerst außen vor.
-6. Im geplanten Sparbetrieb je Modell maximal drei Minuten je zehn Minuten,
-   zeitversetzt und konfigurierbar, ohne Übertrag. Ohne Auftrag schlafen die
+6. Bei Konkurrenz je Modell drei Minuten je gleitenden zehn Minuten.
+   Auf freier Karte sind weitere Pakete bis 20 s erlaubt. Jede Sekunde zählt.
+   Ab 70 °C am Paketwechsel pausieren. Ohne Temperatur keine Zusatzzeit. Ohne Auftrag schlafen die
    Modelle. Speicher bei Bedarf freigeben. Bereitschaft und Entladen anhand von
    Energiebedarf und Wiederanlaufkosten vergleichen.
 

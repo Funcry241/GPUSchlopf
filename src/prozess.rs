@@ -36,8 +36,8 @@ mod win {
     use windows::Win32::{
         Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, WAIT_OBJECT_0},
         System::Threading::{
-            GetProcessTimes, OpenProcess, WaitForSingleObject, INFINITE,
-            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+            GetProcessTimes, OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_SYNCHRONIZE,
         },
     };
     struct Griff(HANDLE);
@@ -69,17 +69,9 @@ mod win {
     pub fn start(pid: u32) -> io::Result<Option<u64>> {
         Ok(oeffnen(pid)?.map(|p| p.1))
     }
-    pub fn warten(pid: u32, seit: u64) {
-        if let Ok(Some((g, start))) = oeffnen(pid) {
-            if start == seit {
-                // SAFETY: Der Griff lebt bis nach dem Warten.
-                unsafe { WaitForSingleObject(g.0, INFINITE) };
-            }
-        }
-    }
 }
 #[cfg(windows)]
-pub use win::{start, warten};
+pub use win::start;
 
 /// Im Zweifel lebt er. Ohne Nachweis wird nichts freigegeben.
 pub fn lebt(pid: u32, seit: u64) -> bool {

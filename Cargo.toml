@@ -1,6 +1,6 @@
 [package]
 name = "gpuschlopf"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2021"
 publish = false
 
@@ -18,7 +18,7 @@ interprocess = "2.3"
 memmap2 = "0.9"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Graphics_Dxgi", "Win32_System_SystemInformation", "Win32_Foundation", "Win32_System_Threading"] }
+windows = { version = "0.62", features = ["Win32_Graphics_Dxgi", "Win32_System_SystemInformation", "Win32_Foundation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Security", "Win32_System_Diagnostics_ToolHelp"] }
 
 # Kompatibler Name für bestehende lokale Buildbefehle.
 [profile.tuned]

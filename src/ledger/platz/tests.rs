@@ -241,3 +241,91 @@ fn zwei_projekte_teilen_modellzeit_ueber_karten() {
     drop(b);
     fs::remove_dir_all(d).unwrap()
 }
+
+#[test]
+fn dauerlast_und_wechsel_nach_300_s() {
+    let d = dir("wechsel300");
+    let mut b = Ledger::open(&d).unwrap();
+    let k = bereit(&mut b, 1);
+    let mut cards = karten();
+    cards[1].temp = Some(69);
+    let schritt = [12, GROSS, 92_000, 10_000, 0, 0, 0, 0];
+    for t in (0..300_000).step_by(20_000) {
+        let r = b.handle(1, schritt, &cards, t).unwrap();
+        assert_eq!(r[0], 0);
+        if t >= 180_000 {
+            assert_eq!(r[1], 20_000);
+        }
+        assert_eq!(ruf(&mut b, 1, t + 20_000, &[13])[1], 20_000);
+    }
+    assert_eq!(ruf(&mut b, 1, 300_000, &schritt)[0], 3);
+    cards[1].temp = Some(70);
+    assert_eq!(b.handle(1, schritt, &cards, 300_000).unwrap()[0], 4);
+    cards[1].temp = Some(69);
+    assert_eq!(
+        b.handle(1, schritt, &cards, 300_000).unwrap()[..2],
+        [0, 20_000]
+    );
+    assert_eq!(ruf(&mut b, 2, 300_001, &[10, 1, 20480])[0], 2);
+    ruf(&mut b, 2, 300_002, &[0]);
+    ruf(&mut b, 1, 320_000, &[13]);
+    assert_eq!(b.handle(1, schritt, &cards, 320_000).unwrap()[0], 4);
+    ruf(&mut b, 1, 320_000, &[0]);
+    assert_eq!(b.pending(1), 20480);
+    ende(k);
+    ruf(&mut b, 1, 320_001, &[14]);
+    assert_eq!(ruf(&mut b, 3, 320_002, &[10, 1, 20480])[0], 0);
+    drop(b);
+    let b = Ledger::open(&d).unwrap();
+    assert_eq!(b.budget.rest(GROSS, 320_003, 1000), 0);
+    drop(b);
+    fs::remove_dir_all(d).unwrap()
+}
+
+#[test]
+fn ein_server_nur_einmal() {
+    let d = dir("doppelt");
+    let mut b = Ledger::open(&d).unwrap();
+    let k = bereit(&mut b, 1);
+    assert_eq!(ruf(&mut b, 2, 0, &[10, 2, 100])[0], 0);
+    assert_eq!(ruf(&mut b, 2, 0, &[11, k.id().into()])[0], 1);
+    ende(k);
+    drop(b);
+    fs::remove_dir_all(d).unwrap()
+}
+
+#[test]
+fn warm_sofort_wieder_nutzbar_bis_zu_hitze_oder_platzbedarf() {
+    let d = dir("warm");
+    let mut b = Ledger::open(&d).unwrap();
+    let _guard = acquire(&d, 1).unwrap();
+    let mut cards = karten();
+    cards[1].temp = Some(68);
+    assert_eq!(ruf(&mut b, 1, 0, &[2, 1, 20480, 1, 20480, 180_000])[0], 0);
+    cards[1].free = 3520;
+    assert_eq!(
+        b.handle(1, [3, 0, 0, 0, 0, 0, 0, 0], &cards, 1).unwrap()[0],
+        0
+    );
+    ruf(&mut b, 1, 2, &[4]);
+    let resume = [7, 0, 0, 0, 0, 179_998, 0, 0];
+    assert_eq!(b.handle(1, resume, &cards, 2).unwrap()[0], 0);
+    ruf(&mut b, 1, 180_000, &[4]);
+    let kurz = [7, 0, 0, 0, 0, 20_000, 0, 0];
+    assert_eq!(ruf(&mut b, 1, 180_000, &kurz)[0], 3);
+    cards[1].temp = Some(70);
+    assert_eq!(b.handle(1, kurz, &cards, 180_000).unwrap()[0], 3);
+    cards[1].temp = Some(69);
+    assert_eq!(b.handle(1, kurz, &cards, 180_000).unwrap()[0], 0);
+    ruf(&mut b, 1, 200_000, &[4]);
+    assert_eq!(
+        b.handle(2, [10, 1, 20480, 0, 0, 0, 0, 0], &cards, 200_000)
+            .unwrap()[0],
+        2
+    );
+    assert_eq!(b.handle(1, kurz, &cards, 200_001).unwrap()[0], 3);
+    ruf(&mut b, 1, 200_002, &[5]);
+    assert_eq!(ruf(&mut b, 3, 200_004, &[10, 1, 20480])[0], 0);
+    drop(b);
+    fs::remove_dir_all(d).unwrap()
+}

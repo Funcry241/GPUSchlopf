@@ -26,9 +26,28 @@ impl Job {
 #[derive(Default)]
 pub struct Plan {
     waiting: Vec<(u64, Frame, u64)>,
+    // Protokoll 4 schließt nach einer Absage die Verbindung. Nur die
+    // betroffene Karte merkt sich den Platzbedarf bis zum nächsten Versuch.
+    demand: HashMap<u64, u64>,
     batches: HashMap<u64, (u64, u32)>,
 }
 impl Plan {
+    pub(crate) fn blocked(&mut self, bus: u64, t: u64) {
+        self.demand.insert(bus, t.saturating_add(30_000));
+    }
+    pub(crate) fn served(&mut self, bus: u64) {
+        self.demand.remove(&bus);
+    }
+    pub(crate) fn pressure(&self, bus: u64, t: u64) -> bool {
+        self.demand.get(&bus).is_some_and(|&until| until >= t)
+    }
+    pub(crate) fn waiting_on(&self, bus: u64, t: u64, except: u64) -> bool {
+        self.pressure(bus, t)
+            || self
+                .waiting
+                .iter()
+                .any(|&(id, f, end)| id != except && end >= t && (f[1] == 0 || f[1] == bus))
+    }
     pub(crate) fn defer_model(&mut self, model: u64) {
         self.waiting.retain(|q| q.1[3] != model)
     }

@@ -44,6 +44,7 @@ fn probe(dir: &Path) -> io::Result<()> {
     }
     let mut c = Client::connect(dir)?;
     c.refresh()?;
+    let mut cycles = Vec::with_capacity(WARM);
     let mut results = Vec::with_capacity(PAIRS + WARM);
     for i in 1..=PAIRS {
         let t = Instant::now();
@@ -66,12 +67,13 @@ fn probe(dir: &Path) -> io::Result<()> {
         assert_eq!(r[0], 0);
         results.push(dt);
         assert_eq!(c.warm()?[0], 0);
+        cycles.push(t.elapsed().as_nanos());
         thread::sleep(Duration::from_millis(11));
     }
     assert_eq!(c.release()?[0], 0);
     drop(c);
 
-    for ns in results {
+    for ns in results.into_iter().chain(cycles) {
         println!("{ns}")
     }
     Ok(())
@@ -86,10 +88,10 @@ fn main() -> io::Result<()> {
         return probe(Path::new(&args[1]));
     }
     let [old] = &args[..] else {
-        return Err(io::Error::other("Pfad zur r11-Probe fehlt"));
+        return Err(io::Error::other("Pfad zur r12-Probe fehlt"));
     };
     let paths = [Path::new(old).to_path_buf(), std::env::current_exe()?];
-    let mut samples = [[Vec::new(), Vec::new()], [Vec::new(), Vec::new()]];
+    let mut samples = [(); 3].map(|_| [Vec::new(), Vec::new()]);
     for i in [0, 1, 1, 0, 1, 0, 0, 1] {
         let dir = std::env::temp_dir().join(format!("gpu-latenz-{}-{}", std::process::id(), now()));
         fs::create_dir(&dir)?;
@@ -107,22 +109,29 @@ fn main() -> io::Result<()> {
             .map(str::parse::<u128>)
             .collect::<Result<Vec<_>, _>>()
             .map_err(io::Error::other)?;
-        assert_eq!(values.len(), PAIRS + WARM);
-        for (j, chunk) in [&values[..PAIRS], &values[PAIRS..]].iter().enumerate() {
+        assert_eq!(values.len(), PAIRS + 2 * WARM);
+        for (j, chunk) in [
+            &values[..PAIRS],
+            &values[PAIRS..PAIRS + WARM],
+            &values[PAIRS + WARM..],
+        ]
+        .iter()
+        .enumerate()
+        {
             samples[j][i].extend_from_slice(chunk);
             println!(
                 "r{} {} p99 {} ns",
-                11 + i,
-                ["Paar", "Warm"][j],
+                12 + i,
+                ["Paar", "Warm", "Zyklus"][j],
                 p99(&mut chunk.to_vec())
             );
         }
     }
-    for (name, [mut a, mut b]) in ["Paar", "Warm"].into_iter().zip(samples) {
+    for (name, [mut a, mut b]) in ["Paar", "Warm", "Zyklus"].into_iter().zip(samples) {
         let ax = p99(&mut a);
         let bx = p99(&mut b);
         let k = (a.len() - 1) / 2;
-        println!("{name} je n={} | Median r11 {} ns r12 {} ns | p99 r11 {ax} ns r12 {bx} ns | Änderung {:.2} % | Ziel 100 µs {}",a.len(),a[k],b[k],100.*(bx as f64/ax as f64-1.),if bx<=100000{"erreicht"}else{"verfehlt"});
+        println!("{name} je n={} | Median r12 {} ns r13 {} ns | p99 r12 {ax} ns r13 {bx} ns | Änderung {:.2} % | Ziel 100 µs {}",a.len(),a[k],b[k],100.*(bx as f64/ax as f64-1.),if bx<=100000{"erreicht"}else{"verfehlt"});
     }
     Ok(())
 }

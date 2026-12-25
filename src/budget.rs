@@ -2,8 +2,37 @@ use super::*;
 use std::collections::HashMap;
 const WINDOW: u64 = 600_000;
 pub const LIMIT: u64 = 180_000;
+pub const EXTRA: u64 = 20_000;
+// Kumulierte Dauer vor dem jeweiligen Intervall. Der erste angeschnittene
+// Eintrag ist per Binärsuche auffindbar, auch nach vielen kurzen Warmstarts.
+#[derive(Default)]
+struct History(std::collections::VecDeque<(u64, u64, u64)>);
+impl History {
+    fn push(&mut self, a: u64, b: u64) {
+        while self
+            .0
+            .front()
+            .is_some_and(|x| x.1 <= a.saturating_sub(WINDOW))
+        {
+            self.0.pop_front();
+        }
+        let before = self.0.back().map_or(0, |&(s, e, p)| p + (e - s));
+        self.0.push_back((a, b, before));
+    }
+    fn used(&self, left: u64) -> u64 {
+        let Some(&(s, e, p)) = self.0.back() else {
+            return 0;
+        };
+        if e <= left {
+            return 0;
+        }
+        let i = self.0.partition_point(|x| x.1 <= left);
+        let (a, _, before) = self.0[i];
+        p + (e - s) - before - left.saturating_sub(a)
+    }
+}
 pub struct Budget {
-    history: HashMap<u64, Vec<(u64, u64)>>,
+    history: HashMap<u64, History>,
     log: File,
     pub origin: u64,
 }
@@ -37,13 +66,16 @@ impl Budget {
                 let last = b
                     .history
                     .get_mut(&m)
-                    .and_then(|v| v.last_mut())
+                    .and_then(|v| v.0.back_mut())
                     .ok_or_else(|| io::Error::other("Buchung fehlt"))?;
                 last.1 = last.1.max(e);
                 b.origin = b.origin.max(e);
                 continue;
             }
+            let bonus = line.starts_with("* ");
             let v = line
+                .strip_prefix("* ")
+                .unwrap_or(line)
                 .split_whitespace()
                 .map(str::parse::<u64>)
                 .collect::<Result<Vec<_>, _>>()
@@ -52,49 +84,41 @@ impl Budget {
                 return Err(io::Error::other("Zeitbuch beschädigt"));
             };
             // Gleicher Beginn: Das Fenster wurde mit der tatsächlichen Dauer geschlossen.
-            if let Some(v) = b.history.get_mut(&model).and_then(|h| h.last_mut()) {
+            if let Some(v) = b.history.get_mut(&model).and_then(|h| h.0.back_mut()) {
                 if v.0 == start && end > start {
                     v.1 = end;
                     b.origin = b.origin.max(end);
                     continue;
                 }
             }
-            if !b.fits(model, start, end.saturating_sub(start)) {
+            if !b.allowed(model, start, end.saturating_sub(start), bonus) {
                 return Err(io::Error::other("Zeitfolge ungültig"));
             }
             b.origin = b.origin.max(start);
             let h = b.history.entry(model).or_default();
-            h.retain(|&(_, b)| b > start.saturating_sub(WINDOW));
-            h.push((start, end));
+            h.push(start, end);
         }
         Ok(b)
     }
     // Pro Modell höchstens ein laufendes Zeitfenster. Während eines neuen
     // Intervalls steigt die Summe höchstens linear und fällt nie. Ende genügt.
     pub fn fits(&self, m: u64, t: u64, d: u64) -> bool {
-        if !(1..=LIMIT).contains(&d) || t.checked_add(d).is_none() {
+        self.allowed(m, t, d, false)
+    }
+    pub fn allowed(&self, m: u64, t: u64, d: u64, bonus: bool) -> bool {
+        let Some(end) = t.checked_add(d) else {
+            return false;
+        };
+        if d == 0 || d > if bonus { EXTRA } else { LIMIT } {
             return false;
         }
-        let left = (t + d).saturating_sub(WINDOW);
-        let mut used = d;
-        if let Some(h) = self.history.get(&m) {
-            for &(a, b) in h.iter().rev() {
-                if b > t {
-                    return false;
-                }
-                if b <= left {
-                    break;
-                }
-                used += b - a.max(left);
-                if used > LIMIT {
-                    return false;
-                }
-            }
-        }
-        true
+        self.history.get(&m).is_none_or(|h| {
+            h.0.back().is_none_or(|x| x.1 <= t)
+                && (bonus || h.used(end.saturating_sub(WINDOW)) <= LIMIT - d)
+        })
     }
     pub fn stop(&mut self, model: u64, t: u64) -> io::Result<()> {
-        if let Some((_, end)) = self.history.get_mut(&model).and_then(|h| h.last_mut()) {
+        if let Some((_, end, _)) = self.history.get_mut(&model).and_then(|h| h.0.back_mut()) {
             if t > *end {
                 self.log.write_all(format!("+ {model} {t}\n").as_bytes())?;
 
@@ -103,23 +127,35 @@ impl Budget {
         }
         Ok(())
     }
+    pub fn pause(&mut self, m: u64, t: u64) -> io::Result<()> {
+        let &(start, _, _) = self
+            .history
+            .get(&m)
+            .and_then(|h| h.0.back())
+            .ok_or_else(|| io::Error::other("Buchung fehlt"))?;
+        self.close(m, start, t.max(start + 1))
+    }
+    #[cfg(test)]
     pub fn charge(&mut self, m: u64, t: u64, d: u64) -> io::Result<u64> {
-        if !self.fits(m, t, d) {
+        self.book(m, t, d, false)
+    }
+    pub fn book(&mut self, m: u64, t: u64, d: u64, bonus: bool) -> io::Result<u64> {
+        if !self.allowed(m, t, d, bonus) {
             return Err(io::Error::other("Zeitbudget"));
         }
         let end = t + d;
-        self.log.write_all(format!("{m} {t} {end}\n").as_bytes())?;
+        self.log
+            .write_all(format!("{}{m} {t} {end}\n", if bonus { "* " } else { "" }).as_bytes())?;
 
         let h = self.history.entry(m).or_default();
-        h.retain(|&(_, b)| b > t.saturating_sub(WINDOW));
-        h.push((t, end));
+        h.push(t, end);
         Ok(end)
     }
     /// Ersetzt die volle Buchung durch die tatsächliche Dauer. Erst nach belegtem Stillstand.
     pub fn close(&mut self, m: u64, start: u64, end: u64) -> io::Result<()> {
         self.log
             .write_all(format!("{m} {start} {end}\n").as_bytes())?;
-        if let Some(v) = self.history.get_mut(&m).and_then(|h| h.last_mut()) {
+        if let Some(v) = self.history.get_mut(&m).and_then(|h| h.0.back_mut()) {
             if v.0 == start {
                 v.1 = end;
             }
@@ -128,6 +164,9 @@ impl Budget {
     }
     /// Größte jetzt mögliche Dauer bis zum Wunsch, 0 ohne Restzeit.
     pub fn rest(&self, m: u64, t: u64, wunsch: u64) -> u64 {
+        if self.fits(m, t, wunsch.min(LIMIT)) {
+            return wunsch.min(LIMIT);
+        }
         let (mut ja, mut nein) = (0, wunsch.min(LIMIT) + 1);
         while nein - ja > 1 {
             let d = ja + (nein - ja) / 2;
@@ -144,7 +183,7 @@ impl Budget {
         let ende = self
             .history
             .get(&m)
-            .and_then(|h| h.last())
+            .and_then(|h| h.0.back())
             .map_or(0, |v| v.1.saturating_sub(t));
         let (mut nein, mut ja) = (0, ende + WINDOW);
         while ja - nein > 1 {
