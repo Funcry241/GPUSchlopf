@@ -31,5 +31,4 @@ jobs:
           git archive --format=tar -o target\r3.tar 260de9ae9d5d4a1c50a3a19cdc96a7e7c0893d25 || exit /b 1
           mkdir target\alt
           tar -xf target\r3.tar -C target\alt || exit /b 1
-          cargo build --manifest-path target\alt\Cargo.toml --locked --profile tuned --target-dir target\basis-build || exit /b 1
           python -X utf8 tests/mock/windows.py

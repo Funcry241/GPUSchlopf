@@ -91,3 +91,8 @@ nicht vermischen. Die CI-Zahlen mit simulierten Geräten sagen nichts über die
 Treiberzeit auf dem Zielrechner aus.
 
 [Projektkodex](KODEX.md)
+
+Für den simulierten Windows-Test ersetzt die CI ausschließlich in separaten
+Quellkopien beider Revisionen den Namen der Umgebungsvariable für das
+NVML-Ersatzverzeichnis. Der reguläre Build bleibt unverändert. Auf dem
+Zielrechner verwendet der Vergleich die echten Treiberpfade.
