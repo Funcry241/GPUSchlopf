@@ -63,6 +63,15 @@ fn kind_haelt_platz_und_vorhandenes_kind_verhindert_zusage() {
         let mut p = Platz::anfragen(&d, &[20480]).unwrap();
         let mut server = start(&d, "server");
         if !vorher {
+            assert_eq!(
+                p.rechnen(5, Duration::from_secs(92), Duration::from_secs(10)),
+                Err(Absage::Ungueltig)
+            );
+            let meldung = c.modelldiagnose().unwrap().unwrap();
+            assert!(meldung.contains("Bestätigte Speicherplätze 1"));
+            assert!(meldung.contains("0 Rechenzusagen"));
+            assert!(meldung.contains("kein aktiver Modellprozess"));
+            assert_eq!(c.modelldiagnose().unwrap().unwrap(), meldung);
             p.besitzer(server.id()).unwrap();
             p.rechnen(7, Duration::from_secs(92), Duration::from_secs(1))
                 .unwrap();
