@@ -38,8 +38,24 @@ fn modellprozess() -> Child {
         .unwrap()
 }
 fn ende(mut k: Child) {
+    #[cfg(windows)]
+    let gruppe = prozess::start(k.id())
+        .ok()
+        .flatten()
+        .and_then(|t| baum::Baum::wieder(k.id(), t).ok());
     k.kill().unwrap();
     k.wait().unwrap();
+    #[cfg(windows)]
+    if let Some(job) = gruppe {
+        let start = std::time::Instant::now();
+        while !job.leer() {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(5),
+                "Gruppe noch belegt"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
 }
 fn ruf(b: &mut Ledger, id: u64, t: u64, r: &[u64]) -> Frame {
     let mut f = [0; 8];

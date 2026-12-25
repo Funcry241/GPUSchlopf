@@ -27,6 +27,7 @@ impl Job {
 struct Bedarf {
     bus: u64,
     kennung: [u64; 2],
+    ab: u64,
     bis: u64,
 }
 #[derive(Default)]
@@ -48,14 +49,32 @@ pub struct Plan {
     batches: HashMap<u64, Karte>,
 }
 impl Plan {
-    pub(crate) fn blocked(&mut self, bus: u64, kennung: [u64; 2], t: u64) {
+    pub(crate) fn blocked(&mut self, bus: u64, kennung: [u64; 2], t: u64, erneut: u64) {
         self.demand.retain(|d| d.bis >= t);
-        let bis = t.saturating_add(if kennung[0] != 0 { 65_000 } else { 30_000 });
+        let (ab, bis) = if erneut != 0 {
+            // Während der Client schläft, darf ein anderes Modell weiterarbeiten.
+            let faellig = t.saturating_add(erneut);
+            (
+                faellig.saturating_sub(20_000).max(t),
+                faellig.saturating_add(5_000),
+            )
+        } else {
+            (
+                t,
+                t.saturating_add(if kennung[0] != 0 { 65_000 } else { 30_000 }),
+            )
+        };
         if let Some(d) = self.demand.iter_mut().find(|d| d.kennung == kennung) {
+            d.ab = ab;
             d.bis = bis;
             d.bus = bus;
         } else if self.demand.len() < 1024 {
-            self.demand.push(Bedarf { bus, kennung, bis });
+            self.demand.push(Bedarf {
+                bus,
+                kennung,
+                ab,
+                bis,
+            });
         }
     }
     pub(crate) fn served(&mut self, kennung: [u64; 2]) {
@@ -64,7 +83,7 @@ impl Plan {
     pub(crate) fn first_place(&self, bus: u64, t: u64) -> Option<[u64; 2]> {
         self.demand
             .iter()
-            .find(|d| d.bus == bus && d.bis >= t)
+            .find(|d| d.bus == bus && d.ab <= t && d.bis >= t)
             .map(|d| d.kennung)
     }
     pub(crate) fn pressure(&self, bus: u64, t: u64) -> bool {
@@ -213,4 +232,14 @@ fn kartenbilanz_ohne_erfundene_nullwerte() {
     p.zusatz(1, 20000);
     assert_eq!(p.bilanz(1), [0, 1, 3, 1, 2, 60, 20000, 0]);
     assert_eq!(p.bilanz(2), [0, 2, 1, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn spaete_anfrage_haelt_karte_nicht_fuenf_minuten_frei() {
+    let mut p = Plan::default();
+    p.blocked(1, [42, 2], 100, 300_000);
+    assert!(!p.pressure(1, 280_099));
+    assert!(p.pressure(1, 280_100));
+    assert!(p.pressure(1, 305_100));
+    assert!(!p.pressure(1, 305_101));
 }

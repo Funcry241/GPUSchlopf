@@ -365,7 +365,11 @@ impl Ledger {
     }
     fn platz_suchen(&mut self, id: u64, f: Frame, cards: &[Card], stamp: u64) -> Frame {
         let wunsch = &f[2..5];
-        if self.plaetze.contains_key(&id) || wunsch.iter().all(|&m| m == 0) {
+        if f[7] > 300_000
+            || (f[7] != 0 && (f[5] == 0 || f[6] == 0))
+            || self.plaetze.contains_key(&id)
+            || wunsch.iter().all(|&m| m == 0)
+        {
             return FALSCH;
         }
         // Alte Clients liefern nur Größen. Gleiche anonyme Wünsche
@@ -436,7 +440,7 @@ impl Ledger {
             }
         }
         if let Some(c) = ziel {
-            self.plan.blocked(c.bus, key, stamp);
+            self.plan.blocked(c.bus, key, stamp, f[7]);
         }
         if vorrang {
             VORRANG
