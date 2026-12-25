@@ -38,3 +38,12 @@ mit realistischem Datenumfang, einer Referenz und überprüftem Ergebnis.
    zeitversetzt und konfigurierbar, ohne Übertrag. Ohne Auftrag schlafen die
    Modelle. Speicher bei Bedarf freigeben. Bereitschaft und Entladen anhand von
    Energiebedarf und Wiederanlaufkosten vergleichen.
+
+## Direkte Messung ab r3
+
+- Der reguläre Betrieb fragt Treiber direkt ab. Keine Hilfsprozesse,
+  keine Hintergrundmessung und kein paralleler Referenzlauf.
+- Dauer unmittelbar aus einer monotonen Uhr ableiten. Zeitgewinn und
+  Zeitverlust nur mit passender lokaler Referenz und gleicher Messgrenze ausweisen.
+- Den Aufwand der Anzeige selbst mitmessen. Messungen mit simulierten
+  Geräten, fehlendem Treiber und echter Hardware getrennt kennzeichnen.

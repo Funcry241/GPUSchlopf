@@ -9,18 +9,41 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: cmd
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: rustc +stable -vV
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked
-      - run: .\tools\vergleich.ps1 -NurBuild
+      - run: tools\profile.cmd
+      - run: cargo +stable build --locked --profile tuned --bin gpuschlopf --example vergleich
+      - uses: actions/checkout@v6
+        with:
+          ref: 8849b5ed083ee7f24eec01e3617ab117b78d4014
+          path: target/basis
+          persist-credentials: false
+      - run: cargo +stable build --manifest-path target/basis/Cargo.toml --locked --profile tuned --target-dir target/alt
+      - name: Vergleich ohne NVIDIA-Treiber
+        run: |
+          mkdir ab
+          copy target\alt\tuned\gpuschlopf.exe ab\r2.exe
+          copy target\tuned\examples\vergleich.exe ab\
+          copy target\tuned\gpuschlopf.exe ab\
+          ab\vergleich.exe --ohne-pause --ohne-treiber
       - uses: actions/upload-artifact@v7
         with:
-          name: GPUSchlopf-Windows-x64-r2
+          name: GPUSchlopf-Windows-x64-r3
           path: target/tuned/gpuschlopf.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: GPUSchlopf-Vergleich-r2-r3
+          path: ab/*.exe
           if-no-files-found: error

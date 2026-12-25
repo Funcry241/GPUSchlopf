@@ -1,92 +1,62 @@
-# GPUSchlopf
-Gemeinsame lokale GPU-Verwaltung, intelligente Rechenauftragsverteilung und ressourcenschonender Betrieb lokaler KI-Modelle.
+# GPUSchlopf · r3
 
-## r2 · Hardware erkennen
+Die Windows-x64-EXE liest Grafikadapter direkt über DXGI und NVIDIA-Messwerte
+über die Treiberbibliothek NVML. Sie startet keine Kindprozesse, installiert
+keinen Dienst und sendet keine Daten. Unter Linux wird nur NVML abgefragt.
 
-GPUSchlopf zeigt einmalig die Windows-Grafikadapter und die Messwerte aller
-von NVIDIA gemeldeten GPUs an. Sie lädt keine Modelle, führt keine Benchmarks aus
-und sendet keine Daten. Es wird kein Dienst installiert.
+## Sofort starten
 
-### Windows x64
+Unter **Actions → Windows x64** das Artefakt **GPUSchlopf-Windows-x64-r3**
+entpacken und **gpuschlopf.exe** öffnen. Die Schlusszeile zeigt die aktuelle
+Dauer ab Programmeinstieg bis nach der Abfrage. Die Wartezeit auf die
+Eingabetaste zählt nicht mit. Für Skripte gilt "gpuschlopf.exe --ohne-pause".
+Mit "--zeiten" erscheinen zusätzlich die einzelnen Zeiten.
 
-1. Unter **Actions → Windows x64** einen erfolgreichen Lauf öffnen.
-2. Unter **Artifacts** das Archiv **GPUSchlopf-Windows-x64-r2** herunterladen und entpacken.
-3. **gpuschlopf.exe** starten. Mit der Eingabetaste das Fenster schließen.
+DXGI überspringt Softwareadapter. NVIDIA-Geräte werden unabhängig aufgelistet,
+auch wenn sie in der Windows-Liste fehlen. Die beiden Listen nicht addieren.
+NVML kommt aus dem Systemverzeichnis oder dem NVIDIA-Unterordner NVSMI
+unter Program Files. Eine fehlende Bibliothek, keine NVIDIA-Karte oder eine
+unlesbare Geräteidentität führen zu Exitcode 1. Bereits verfügbare Daten
+bleiben sichtbar. Fehlende Sensorwerte erscheinen als Strich. Die
+Speicherwerte stammen direkt vom Treiber und sind Momentaufnahmen in MiB.
 
-Für Skripte gilt `gpuschlopf.exe --ohne-pause`. Exitcode 0 steht für eine vollständig
-eingelesene NVIDIA-Abfrage. Fehlende Sensorwerte erscheinen als Strich. Die separate
-Windows-Liste kann abweichen. Sie dient als Gegenprobe und wird nicht zur Anzahl der
-NVIDIA-Karten addiert. Die PCI-Adresse unterscheidet baugleiche Karten.
+## Einmalig auf dem eigenen Rechner vergleichen
 
-Windows fragt beide Quellen parallel ab. Die Windows-Liste nutzt PowerShell und CIM. Die Messwerte benötigen nvidia-smi
-aus dem Treiberpaket in System32 oder im NVIDIA-Ordner NVSMI unter Program Files.
-Unter Linux wird nur nvidia-smi im Suchpfad abgefragt. Speicherwerte sind Momentaufnahmen
-in MiB. Der Treiber kann einen Teil des Speichers reservieren.
+1. Statt des Einzelpakets **GPUSchlopf-Vergleich-r2-r3** vollständig in
+   einen eigenen beschreibbaren Ordner entpacken.
+2. **vergleich.exe** starten. Nur dieses getrennte Messwerkzeug startet beide
+   Programme. Das enthaltene historische r2 verwendet seine alten Hilfsprogramme.
+3. Danach **gpuschlopf.exe** im selben Ordner starten. Für den Alltag genügen
+   diese Datei und die erzeugte **r2.referenz**.
 
-### Entwicklung
+Der Vergleich verwirft je einen Aufwärmlauf und wechselt für 20 Messpaare
+die Reihenfolge. Die externe Stoppuhr erfasst Start bis Prozessende,
+Median und p95. Über 10 % Rückschritt im Median liefert Exitcode 1.
+Die normale Anzeige vergleicht dagegen die Dauer ab main mit dem r2-Median
+ab main. Sie schätzt den Unterschied zum früheren Lauf, einschließlich
+Ausgabe und Schwankungen der Systemlast. Die Vergleichsläufe schreiben
+in eine Pipe, die interaktive Ausgabe kann langsamer sein. Die Referenz
+enthält Zeit, Betriebssystem, Architektur, NVIDIA-Treiber, PCI-Adressen
+und Kartennamen. Sie bleibt lokal. Nach Rechnerwechsel neu messen.
+Bei fehlender oder unpassender Referenz, unvollständigem Speicherabruf
+oder DXGI-Fehler erscheint keine Ersparnis. Zum Zurücksetzen die Datei löschen.
 
-Mit aktuellem Rust Stable im Projektverzeichnis ausführen.
+Der Windows-Runner prüft den Sonderfall ohne NVIDIA-Bibliothek mit
+"--ohne-treiber". Er schreibt dabei keine Referenz. Die Zahlen dieses Laufs
+sind keine Messung der GPU-Telemetrie. Die Vergleichsbasis ist der Commit
+8849b5ed083ee7f24eec01e3617ab117b78d4014 mit demselben Compilerprofil.
 
-```sh
-cargo test --locked
-cargo run --locked -- --ohne-pause
-```
+## Entwicklung
 
-## Ausblick
+Rust Stable, cargo test --locked, cargo clippy --locked --all-targets -- -D warnings.
+Das portable Profil tuned verwendet Stufe 3, Fat LTO, eine Codegen-Einheit und
+panic abort. Unter Windows erstellt tools\profile.cmd zusätzlich release und
+target\native\tuned für den eigenen Prozessor. Für optionales Profiltraining
+unter Windows x64 MSVC erst "rustup component add llvm-tools-preview --toolchain stable",
+dann "tools\profile.cmd pgo" mit funktionierender NVIDIA-Abfrage ausführen.
+Die fünf Trainingsläufe instrumentieren die Anwendung. Ergebnis unter target\pgo\tuned.
+Native und PGO nur lokal einsetzen und separat gegen tuned messen.
 
-Die geplante Auftragsverwaltung soll lokale Modelle bei Bedarf zeitversetzt aktivieren.
-Im Sparbetrieb erhält jedes Modell höchstens drei Minuten pro zehn Minuten.
-Freie Zeit verfällt. Ohne Auftrag bleiben die Modelle in Ruhe. Ob sie im Speicher
-bleiben oder entladen werden, hängt künftig von Speicherbedarf und Messungen ab.
-Siehe [Projektkodex](KODEX.md).
-
-## Leistung prüfen
-
-Die portable Windows-EXE nutzt das Profil **tuned**. Mit
-`gpuschlopf.exe --zeiten --ohne-pause` erscheinen die Zeiten beider Abfragen
-und die Gesamtdauer ab Programmeinstieg. Die Abfragen überlappen sich.
-Ihre Zeiten dürfen daher nicht addiert werden. Beide Fremdprozesse bleiben
-Kostenfaktoren. Bei fehlgeschlagenem Threadstart erfolgt die Gegenprobe seriell.
-
-Mit Rust Stable und den Windows-Buildwerkzeugen in PowerShell im Projektordner:
-
-```powershell
-# Portable Referenz, portable Optimierung und lokaler CPU-Build
-.\tools\vergleich.ps1 -NurBuild
-# Zusätzlich echte Startzeiten und Speicher auf einem NVIDIA-Rechner messen
-.\tools\vergleich.ps1
-# Optional einmalig LLVM-Werkzeuge installieren, dann PGO trainieren und messen
-rustup component add llvm-tools-preview --toolchain stable
-.\tools\vergleich.ps1 -Pgo
-```
-
-| Profil | Optionen | EXE im Verzeichnis |
-| --- | --- | --- |
-| release | opt-level 3, Cargo-Standard | target/release |
-| tuned | zusätzlich Fat LTO, eine Codegen-Einheit, panic abort | target/tuned |
-| native | tuned und target-cpu=native | target/native/tuned |
-| pgo | native und Profil aus fünf lokalen Hardwareabfragen | target/pgo/tuned |
-
-Native und PGO bleiben auf dem jeweiligen Rechner. GitHub liefert nur tuned aus.
-Das Skript wechselt die Startreihenfolge, verwirft den ersten Lauf je Profil
-und schreibt neun Messungen je Profil nach `target/vergleich.csv`. Gemessen
-wird vom Prozessstart bis zur Ausgabe der Gesamtzeit. PeakBytes ist der maximale
-Arbeitssatz des Hauptprozesses bis dahin, ohne Kindprozesse und Grafikspeicher.
-Für Vergleiche Treiberstand, CPU und Hintergrundlast festhalten. PGO-Trainingsdaten
-liegen lokal unter target. Ein fehlgeschlagener NVIDIA-Abruf beendet den Vergleich.
-
-### Automatische Prüfung
-
-`cargo run --locked --profile tuned --example vergleich` prüft die Textausgabe
-gegen den Parser aus r1 (4cc8246). Nach dem Aufwärmen folgen abwechselnd
-15 Blöcke je 30.000 Zeilen pro Version. Ausgabe in ns pro Zeile als Median
-und 90. Perzentil der Blockmittel. Die vorläufige Toleranz beträgt 10 % über
-dem r1-Median. Sie soll Ausreißer auf geteilten Rechnern abfangen. Der Test
-erkennt keine kleineren Rückschritte gegenüber schnelleren Zwischenständen.
-Die Windows-Prüfung führt ihn für release, tuned und native aus. Sie setzt
-keine NVIDIA-Karte voraus. Echte Gesamtzeit und Speicher sind lokal zu prüfen.
-
-Die Messzeile wird ohne Hilfsvektor und ohne eigene Zeichenkette je Sensor
-formatiert. Der Test umfasst diese Arbeit, keine Treiberabfrage. Für diese
-kurzen, variablen Textfelder gibt es bislang keinen belegten Vorteil expliziter
-SIMD-Instruktionen. Der Compiler darf automatisch vektorisieren.
+Der Rust-Code erlaubt unsichere Aufrufe ausschließlich in src/win.rs für
+die typisierten Windows-Bindungen. NVML wird über nvml-wrapper geladen.
+Rechenaufträge und Modelle sind noch nicht aktiv. Siehe [Projektkodex](KODEX.md).

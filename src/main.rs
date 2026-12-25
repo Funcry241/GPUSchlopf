@@ -1,106 +1,62 @@
-#![forbid(unsafe_code)]
-mod messung;
-use messung::parse;
-use std::path::PathBuf;
-use std::process::{Command, ExitCode};
-
-use std::time::Instant;
-const QUERY: &str = "--query-gpu=name,pci.bus_id,driver_version,memory.total,memory.used,memory.free,utilization.gpu,temperature.gpu,power.draw";
-
+#![deny(unsafe_code)]
+mod messwerte;
 #[cfg(windows)]
-fn system32() -> Result<PathBuf, String> {
-    Ok(PathBuf::from(std::env::var_os("SystemRoot").ok_or("SystemRoot fehlt")?).join("System32"))
-}
+#[allow(unsafe_code)]
+mod win;
+mod zeit;
+use messwerte::{Card, Memory};
+use nvml_wrapper::{enum_wrappers::device::TemperatureSensor, Nvml};
+use std::{process::ExitCode, time::Instant};
 
-#[cfg(windows)]
-fn adapters() -> Result<String, String> {
-    let system = system32()?;
-    let mut ps = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"));
-    ps.args(["-NoProfile","-NonInteractive","-Command",
-        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-CimInstance Win32_VideoController -ErrorAction Stop | Select-Object -ExpandProperty Name"]);
-    match ps.output() {
-        Ok(out) if out.status.success() && !out.stdout.is_empty() => {
-            Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-        }
-        _ => Err("Windows-Geräteliste nicht verfügbar.".into()),
-    }
-}
-
-#[cfg(windows)]
-fn smi() -> Result<PathBuf, String> {
-    let standard = system32()?.join("nvidia-smi.exe");
-    if standard.is_file() {
-        return Ok(standard);
-    }
-    std::env::var_os("ProgramFiles")
-        .map(|dir| PathBuf::from(dir).join(r"NVIDIA Corporation\NVSMI\nvidia-smi.exe"))
-        .filter(|p| p.is_file())
-        .ok_or_else(|| "nvidia-smi.exe in den NVIDIA-Standardpfaden nicht gefunden.".into())
-}
-
-#[cfg(not(windows))]
-fn smi() -> Result<PathBuf, String> {
-    Ok("nvidia-smi".into())
-}
-
-fn query() -> Result<Vec<u8>, String> {
-    let out = Command::new(smi()?)
-        .arg(QUERY)
-        .arg("--format=csv,noheader,nounits")
-        .output()
-        .map_err(|e| format!("nvidia-smi konnte nicht starten ({e})"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "nvidia-smi {}: {} {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim(),
-            String::from_utf8_lossy(&out.stdout).trim()
-        ));
-    }
-    Ok(out.stdout)
-}
-
-fn inventory(timing: bool) -> Result<(), String> {
+fn open() -> Result<Nvml, String> {
     #[cfg(windows)]
-    let windows = std::thread::Builder::new().spawn(|| {
-        let start = Instant::now();
-        (adapters(), start.elapsed())
-    });
-    let start = Instant::now();
-    let data = query();
-    let elapsed = start.elapsed();
-    #[cfg(windows)]
-    {
-        let (names, time) = match windows {
-            Ok(worker) => worker.join().map_err(|_| "Windows-Abfrage abgebrochen")?,
-            Err(_) => {
-                let t = Instant::now();
-                (adapters(), t.elapsed())
-            }
-        };
-        match names {
-            Ok(list) => println!("Windows-Grafikadapter:\n{list}"),
-            Err(e) => eprintln!("{e}"),
-        }
-        if timing {
-            println!("Windows/CIM: {time:.3?}");
-        }
-    }
-    if timing {
-        println!("NVIDIA-Abfrage: {elapsed:.3?}");
-    }
-    let bytes = data?;
-    let raw = String::from_utf8_lossy(&bytes);
-    if raw.trim().is_empty() {
+    let result = Nvml::builder().lib_path(win::library()?.as_os_str()).init();
+    #[cfg(not(windows))]
+    let result = Nvml::init();
+    result.map_err(|e| format!("NVML: {e}"))
+}
+
+fn read(nv: &Nvml, index: u32) -> Result<Card, nvml_wrapper::error::NvmlError> {
+    let d = nv.device_by_index(index)?;
+    Ok(Card {
+        name: d.name()?,
+        bus: d.pci_info()?.bus_id,
+        memory: d.memory_info().ok().map(|m| Memory {
+            total: m.total,
+            used: m.used,
+            free: m.free,
+        }),
+        load: d.utilization_rates().ok().map(|u| u.gpu),
+        temp: d.temperature(TemperatureSensor::Gpu).ok(),
+        power: d.power_usage().ok(),
+    })
+}
+
+fn nvidia() -> Result<Option<String>, String> {
+    let nv = open()?;
+    let count = nv.device_count().map_err(|e| e.to_string())?;
+    if count == 0 {
         return Err("Keine NVIDIA-Geräte gemeldet.".into());
     }
+    let driver = nv.sys_driver_version().unwrap_or_else(|_| "–".into());
     println!("\nNVIDIA-Messwerte (– = nicht verfügbar)");
+    let mut key = format!(
+        "r3/{}/{}/{driver}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    let mut complete = driver != "–";
     let mut failed = false;
-    for line in raw.lines().filter(|s| !s.trim().is_empty()) {
-        match parse(line) {
-            Ok(card) => println!("\n{card}"),
+    for index in 0..count {
+        match read(&nv, index) {
+            Ok(card) => {
+                use std::fmt::Write;
+                complete &= card.memory.is_some();
+                write!(key, "/{}/{}", card.bus, card.name).unwrap();
+                println!("\n{card} · Treiber {driver}");
+            }
             Err(e) => {
-                eprintln!("Messfehler: {e}");
+                eprintln!("NVIDIA-Gerät {index}: {e}");
                 failed = true;
             }
         }
@@ -108,30 +64,84 @@ fn inventory(timing: bool) -> Result<(), String> {
     if failed {
         Err("Bestandsaufnahme unvollständig.".into())
     } else {
-        Ok(())
+        Ok(complete.then_some(key))
     }
 }
 
 fn main() -> ExitCode {
     let start = Instant::now();
-    let timing = std::env::args_os().any(|a| a == "--zeiten");
+    let mut timing = false;
+    let mut pause = cfg!(windows);
+    for a in std::env::args_os().skip(1) {
+        if a == "--zeiten" {
+            timing = true;
+        }
+        if a == "--ohne-pause" {
+            pause = false;
+        }
+    }
     println!(
-        "GPUSchlopf r2 · {} · {} {}",
+        "GPUSchlopf r3 · {} · {} {}",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH
     );
-    let status = match inventory(timing) {
-        Ok(()) => ExitCode::SUCCESS,
+    #[cfg(not(windows))]
+    let dxgi_ok = true;
+    #[cfg(windows)]
+    let dxgi_ok = {
+        let t = timing.then(Instant::now);
+        let adapters = win::adapters();
+        let success = adapters.is_ok();
+        match adapters {
+            Ok(list) if list.is_empty() => println!("DXGI: keine Hardwareadapter gemeldet."),
+            Ok(list) => {
+                println!("Windows-Grafikadapter (DXGI):");
+                for name in list {
+                    println!("{name}");
+                }
+            }
+            Err(e) => eprintln!("DXGI-Abfrage fehlgeschlagen: {e}"),
+        }
+        if let Some(t) = t {
+            println!("DXGI: {:.3?}", t.elapsed());
+        }
+        success
+    };
+    let t = timing.then(Instant::now);
+    let result = nvidia();
+    let elapsed = t.map(|x| x.elapsed());
+    let reference = match &result {
+        Ok(Some(key)) if dxgi_ok => {
+            if timing {
+                println!("Messkennung: {key}");
+            }
+            zeit::reference(key)
+        }
+        _ => None,
+    };
+    let now = start.elapsed().as_micros() as u64;
+    let status = match result {
+        Ok(_) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
             ExitCode::FAILURE
         }
     };
-    if timing {
-        println!("Gesamt ab main: {:.3?}", start.elapsed());
+    if let Some(duration) = elapsed {
+        println!("NVML inklusive Ausgabe: {duration:.3?}\nGesamt ab main: {now}us");
     }
-    if cfg!(windows) && !std::env::args_os().any(|a| a == "--ohne-pause") {
+    print!("Dauer: {}", zeit::Zeit(now));
+    if let Some(old) = reference {
+        println!(
+            " | gegenüber r2 ({}): {}",
+            zeit::Zeit(old),
+            zeit::delta(old, now)
+        );
+    } else {
+        println!(" | kein passender r2-Vergleich");
+    }
+    if pause {
         println!("\nZum Schließen Eingabetaste drücken.");
         let _ = std::io::stdin().read_line(&mut String::new());
     }
