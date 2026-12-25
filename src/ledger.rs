@@ -13,11 +13,14 @@ struct Lease {
     baseline: u64,
     state: State,
     until: u64,
+    count: u64,
     model: u64,
 }
 pub(super) struct Ledger {
     dir: PathBuf,
     plan: Plan,
+    times: learn::Times,
+    ram: HashMap<u64, (u64, u64)>,
     budget: budget::Budget,
     items: HashMap<u64, Lease>,
 }
@@ -66,6 +69,7 @@ impl Ledger {
                         model,
                         state: State::Orphan,
                         until: 0,
+                        count: 1,
                     },
                 );
             }
@@ -74,6 +78,8 @@ impl Ledger {
             dir: dir.into(),
             items,
             plan: Plan::default(),
+            times: Default::default(),
+            ram: Default::default(),
             budget: budget::Budget::open(dir)?,
         })
     }
@@ -110,11 +116,39 @@ impl Ledger {
     pub fn handle(&mut self, id: u64, f: Frame, cards: &[Card], stamp: u64) -> io::Result<Frame> {
         let [op, bus, size, model, headroom, _, _, _] = f;
         let denied = [1; 8];
+        if op == 8 {
+            if size == 0 {
+                self.ram.remove(&id);
+            } else if model != 0 {
+                self.ram.insert(id, (model, size));
+            } else {
+                return Ok(denied);
+            }
+            return Ok([0, model, size, 0, 0, 0, 0, 0]);
+        }
+        if op == 9 {
+            return Ok([
+                0,
+                self.ram
+                    .values()
+                    .filter(|v| v.0 == model)
+                    .map(|v| v.1)
+                    .max()
+                    .unwrap_or_default(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ]);
+        }
         if op == 6 || op == 0 {
             self.plan.cancel(id);
             if op == 6 {
                 return Ok([0; 8]);
             }
+            self.ram.remove(&id);
             if let Some(l) = self.items.get_mut(&id) {
                 l.state = State::Orphan
             }
@@ -124,7 +158,8 @@ impl Ledger {
             return Ok([0, stamp, cards.len() as u64, 0, 0, 0, 0, 0]);
         }
         if op == 2 {
-            if size == 0
+            if f[7] > 65535
+                || size == 0
                 || model == 0
                 || f[6] > 1
                 || size > headroom
@@ -137,6 +172,11 @@ impl Ledger {
                 self.plan.cancel(id);
                 return Ok([3, 0, 0, 0, 0, 0, 0, 0]);
             }
+            let count = f[7].max(1);
+            let comparable = cards.len() > 1
+                && cards
+                    .iter()
+                    .all(|c| self.times.estimate(model, c.bus, count).is_some());
             self.plan.submit(id, f, stamp);
             let Some(c) = cards
                 .iter()
@@ -165,6 +205,14 @@ impl Ledger {
                     (
                         !warm,
                         c.display && f[6] == 0,
+                        if comparable {
+                            self.times
+                                .estimate(model, c.bus, count)
+                                .unwrap_or_default()
+                                .saturating_mul(100 + c.load.min(100))
+                        } else {
+                            c.load
+                        },
                         c.load,
                         std::cmp::Reverse(c.free),
                     )
@@ -186,10 +234,20 @@ impl Ledger {
                     baseline: c.free,
                     state: State::Promised,
                     until,
+                    count,
                     model,
                 },
             );
-            return Ok([0, bus, size, model, until, 0, 0, 0]);
+            return Ok([
+                0,
+                bus,
+                size,
+                model,
+                until,
+                count,
+                self.times.estimate(model, bus, count).unwrap_or(0),
+                0,
+            ]);
         }
         let Some(l) = self.items.get_mut(&id) else {
             return Ok(denied);
@@ -217,7 +275,10 @@ impl Ledger {
                 info[4] = l.until;
                 l.state = State::Occupied;
             }
-            5 => self.remove(id)?,
+            5 => {
+                self.times.record(l.model, l.bus, l.count, f[5]);
+                self.remove(id)?
+            }
             _ => return Ok(denied),
         }
         Ok(info)
@@ -262,4 +323,46 @@ mod tests {
         drop(b);
         fs::remove_dir_all(dir)
     }
+}
+#[test]
+fn messwerte_lenken_auswahl() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("karten-{}-{}", std::process::id(), now()));
+    fs::create_dir(&dir)?;
+    let guard = acquire(&dir, 1)?;
+    let mut book = Ledger::open(&dir)?;
+    let c = Card {
+        bus: 1,
+        free: 7000,
+        total: 8192,
+        display: true,
+        load: 5,
+    };
+    let cards = [
+        c,
+        Card {
+            bus: 2,
+            free: 24000,
+            total: 24576,
+            display: false,
+            ..c
+        },
+    ];
+    let mut job = [2, 0, 500, 11, 1000, 10, 0, 1];
+    assert_eq!(book.handle(1, job, &cards, 0)?[1], 2);
+    let release = [5, 0, 0, 0, 0, 0, 0, 0];
+    book.handle(1, release, &cards, 1)?;
+    for t in 1..=6 {
+        job[1] = 1 + t % 2;
+        job[6] = 1;
+        assert_eq!(book.handle(1, job, &cards, t * 10)?[0], 0);
+        let mut finish = release;
+        finish[5] = job[1] * 1000;
+        book.handle(1, finish, &cards, t * 10 + 1)?;
+    }
+    job[1] = 0;
+    let r = book.handle(1, job, &cards, 70)?;
+    assert_eq!((r[1], r[6]), (1, 1000));
+    drop(guard);
+    drop(book);
+    fs::remove_dir_all(dir)
 }

@@ -1,5 +1,6 @@
 //! Lokale Steuerleitung. Alle Größen in MiB, Zeiten in ms.
 mod budget;
+mod learn;
 mod ledger;
 mod plan;
 use interprocess::local_socket::{prelude::*, GenericNamespaced, ListenerOptions, Stream};
@@ -158,6 +159,29 @@ impl Drop for Client {
     }
 }
 impl Client {
+    pub fn ram_ready(&mut self, model: u64, mib: u64) -> io::Result<Frame> {
+        self.call([8, 0, mib, model, 0, 0, 0, 0])
+    }
+    pub fn ram_mib(&mut self, model: u64) -> io::Result<u64> {
+        Ok(self.call([9, 0, 0, model, 0, 0, 0, 0])?[1])
+    }
+    pub fn batch(&mut self, job: Job, count: std::num::NonZeroU16) -> io::Result<Frame> {
+        let mut f = job.frame();
+        f[7] = count.get() as u64;
+        self.call(f)
+    }
+    pub fn finish(&mut self, elapsed: std::time::Duration) -> io::Result<Frame> {
+        self.call([
+            5,
+            0,
+            0,
+            0,
+            0,
+            elapsed.as_micros().try_into().unwrap_or(u64::MAX),
+            0,
+            0,
+        ])
+    }
     pub fn request(&mut self, job: Job) -> io::Result<Frame> {
         self.call(job.frame())
     }
@@ -239,27 +263,55 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
     publish(&mut map, &cards, stamp, &book);
     let (tx, rx) = mpsc::channel::<Message>();
     let (ask, requests) = mpsc::sync_channel(1);
+    let wake = tx.clone();
     let (give, data) = mpsc::sync_channel(1);
     thread::spawn(move || {
         let mut stamp = stamp;
         let mut cards = cards;
+        let mut pending = Vec::new();
+        let mut sampled = std::time::Instant::now();
+        let mut valid = false;
         for (id, f, ack) in rx {
-            if (1..=3).contains(&f[0]) {
-                if ask.send(()).is_err() {
+            if id == 0 {
+                let Ok((when, measure, started)) = data.recv() else {
+                    break;
+                };
+                stamp = when;
+                cards = measure;
+                sampled = started;
+                if cards.len() > 10 || book.reconcile(&cards).is_err() {
                     break;
                 }
-                let Ok(pair) = data.recv() else { break };
-                (stamp, cards) = pair;
-                if book.reconcile(&cards).is_err() {
-                    break;
+                valid = true;
+            } else {
+                let fresh = valid && sampled.elapsed() < std::time::Duration::from_millis(250);
+                if matches!(f[0], 1 | 3) || (f[0] == 2 && !fresh) {
+                    if pending.is_empty() && ask.send(()).is_err() {
+                        break;
+                    }
+                    pending.push((id, f, ack));
+                    continue;
                 }
+                if matches!(f[0], 0 | 5) {
+                    valid = false
+                }
+                let Ok(reply) = book.handle(id, f, &cards, now()) else {
+                    break;
+                };
+                if !matches!(f[0], 6 | 8 | 9) {
+                    publish(&mut map, &cards, stamp, &book)
+                }
+                let _ = ack.send(reply);
+                continue;
             }
-            let Ok(reply) = book.handle(id, f, &cards, if f[0] == 1 { stamp } else { now() })
-            else {
-                break;
-            };
-            publish(&mut map, &cards, stamp, &book);
-            let _ = ack.send(reply);
+            for (p, q, answer) in pending.drain(..) {
+                let Ok(reply) = book.handle(p, q, &cards, if q[0] == 1 { stamp } else { now() })
+                else {
+                    return;
+                };
+                publish(&mut map, &cards, stamp, &book);
+                let _ = answer.send(reply);
+            }
         }
     });
     fs::write(dir.join("adresse"), name)?;
@@ -275,7 +327,9 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
     });
     for () in requests {
         let stamp = now();
-        if give.send((stamp, sense())).is_err() {
+        let start = std::time::Instant::now();
+        let (ignore, _) = mpsc::sync_channel(1);
+        if give.send((stamp, sense(), start)).is_err() || wake.send((0, [0; 8], ignore)).is_err() {
             break;
         }
     }
@@ -299,4 +353,5 @@ fn konsistente_felder() {
     let a = words(&m);
     assert_eq!(a[0].load(SeqCst), 2);
     assert_eq!(a[5].load(SeqCst), 4000);
+    fs::remove_dir_all(dir).unwrap();
 }

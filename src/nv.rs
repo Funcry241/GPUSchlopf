@@ -24,6 +24,7 @@ struct Api {
     load: Option<unsafe extern "C" fn(Handle, *mut Util) -> u32>,
     temp: Option<unsafe extern "C" fn(Handle, u32, *mut u32) -> u32>,
     power: Option<Number>,
+    display: Option<Number>,
     gen: Option<Number>,
     width: Option<Number>,
     max_gen: Option<Number>,
@@ -63,6 +64,7 @@ impl Api {
                 load: optional!("nvmlDeviceGetUtilizationRates"),
                 temp: optional!("nvmlDeviceGetTemperature"),
                 power: optional!("nvmlDeviceGetPowerUsage"),
+                display: optional!("nvmlDeviceGetDisplayActive"),
                 gen: optional!("nvmlDeviceGetCurrPcieLinkGeneration"),
                 width: optional!("nvmlDeviceGetCurrPcieLinkWidth"),
                 max_gen: optional!("nvmlDeviceGetMaxPcieLinkGeneration"),
@@ -268,7 +270,7 @@ impl Session {
                     free: c.memory.as_ref().map_or(0, |m| m.free >> 20),
                     total: c.memory.as_ref().map_or(0, |m| m.total >> 20),
                     load: c.load.unwrap_or(101) as u64,
-                    display: !c.name.contains("Tesla"),
+                    display: number(self.api.display, g.handle) != Some(0),
                 }
             })
             .collect()

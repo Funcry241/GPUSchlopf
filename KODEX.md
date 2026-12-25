@@ -62,3 +62,9 @@ mit realistischem Datenumfang, einer Referenz und überprüftem Ergebnis.
 - Der lokale Prozess verwaltet ausschließlich logische Vormerkungen.
   Bei Prozessabbruch verfallen diese. Vor produktiver Arbeit über
   Prozessgrenzen sind Absturz, Wiederverbindung und Besitz neu zu prüfen.
+
+## r5 bis r10 · Eigentum und Messgrenzen
+
+- Die Regel zum Verfall lokaler Vormerkungen in r4 gilt ausschließlich für die manuelle Diagnose. Im Dienst bleiben unklare Zusagen gesperrt. Nach Prozessfehlern gilt die vorsichtige Wiederaufnahme aus DIENST.md. panic abort bleibt wegen der isolierten Prozessgrenze bestehen. Ein automatischer Neustart ist nicht eingerichtet.
+- Nur kooperierende Projekte können Zusagen einhalten. Projekte prüfen ihre eigenen Prozessbudgets und Haltepunkte. Die Rechenarbeit bleibt im Projekt.
+- Keine periodischen Wecksignale im Leerlauf. Modellzeit, VRAM und gemessene Arbeit getrennt führen. Leistungsziele nur mit benanntem Messumfang und Rechner beurteilen. Windows-CI prüft die Funktion mit simulierten Karten. Der Zielrechner entscheidet über Laufzeit und Energiebedarf.

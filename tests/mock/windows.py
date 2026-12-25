@@ -47,3 +47,4 @@ with tempfile.TemporaryDirectory() as tmp:
         if field not in text:
             raise RuntimeError(f"r4: missing {field}")
     subprocess.run([bench, old, new], check=True, env=env, timeout=120)
+    subprocess.run([root / "target/release/examples/pruefung.exe", new], check=True, env=env, timeout=100)

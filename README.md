@@ -1,4 +1,23 @@
-# GPUSchlopf r4
+# GPUSchlopf r10
+
+## Lokaler GPU-Dienst
+
+Im geklonten Repository unter Windows mit aktuellem Rust Stable und den MSVC-Buildwerkzeugen einmal lokal bauen und prüfen.
+
+~~~powershell
+git pull --ff-only
+.\tools.cmd pruefung
+~~~
+
+Die Probe startet eigene kurzlebige Testprozesse mit getrenntem Speicherbuch. Sie misst die Planung, das Lesen, die Zusagen und den Abbruch eines Clients. Sie lädt keine Modelle. Für die Nutzung anschließend die lokale Instanz starten.
+
+~~~powershell
+.\target\release\gpuschlopf.exe --dienst
+~~~
+
+Der Benutzerprozess bleibt bis Strg+C aktiv. Keine Installation oder automatische Anmeldung. [Schnittstelle, Modellbudget und Papieradapter](DIENST.md). Projekte können die Bibliothek über einen lokalen Cargo-Pfad einbinden. Der Dienst arbeitet nur für verbundene Projekte. Bestehende GPU-Anwendungen laufen unverändert weiter.
+
+## Diagnose ohne Dienst
 
 Lokale Hardwareauskunft mit einer dauerhaft geöffneten NVML-Sitzung.
 Der Prozess wartet auf Eingaben. Er installiert keinen Windows-Dienst,
@@ -29,7 +48,7 @@ keinen periodischen Abruf. Bei Treiberwechsel oder Gerätetausch neu starten.
 
 - Einmalig CPU-Hersteller und Modell, nutzbare SIMD-Erweiterungen, physische
   Kerne und logische Prozessoren, RAM, Cache, NUMA, Grafikadapter, PCI-Adresse
-  und maximale PCIe-Anbindung. Unter Windows x64 summiert r4 die Cache-Einträge
+  und maximale PCIe-Anbindung. Unter Windows x64 summiert das Programm die Cache-Einträge
   je Stufe und gibt die Zahl logischer CPUs je NUMA-Knoten aus. Linux liest
   verfügbare Angaben aus procfs und sysfs, die Cacheangaben beziehen sich auf CPU 0.
 - DXGI läuft beim Start möglichst parallel zu NVML. Das lokale Startbudget
@@ -75,7 +94,7 @@ Der erste beobachtete Start wird separat protokolliert. Er garantiert keinen
 kalten Betriebssystem-Cache. Dann folgen 20 Paare in wechselnder Reihenfolge.
 Die äußere Stoppuhr erfasst jeweils Programmstart bis zur vollständigen Antwort
 über eine Pipe sowie separat bis zum Prozessende. r3 baut NVML vor der Antwort
-ab, r4 erst beim Beenden. Anschließend folgen 20 frische Anfragen in einer r4-
+ab, die aktuelle Fassung erst beim Beenden. Anschließend folgen 20 frische Anfragen in einer laufenden 
 Sitzung mit jeweils 260 ms Abstand und direkt danach 20 Cache-Treffer. Die Pause
 liegt außerhalb der Messung. Die Gegenprobe ist ein r3-Neustart je Anfrage.
 Der Vergleich verlangt identische GPU-Namen und PCI-Adressen sowie Speicherwerte

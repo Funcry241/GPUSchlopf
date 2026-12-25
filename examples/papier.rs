@@ -94,7 +94,7 @@ fn main() -> io::Result<()> {
     run(&path, model, &input)?;
     let elapsed = work.elapsed();
     unloaded(&path, model)?;
-    if client.release()?[0] != 0 {
+    if client.finish(elapsed)?[0] != 0 {
         return Err(io::Error::other("Freigabe fehlgeschlagen"));
     }
     eprintln!(
