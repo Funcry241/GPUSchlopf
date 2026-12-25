@@ -1,0 +1,17 @@
+[workspace]
+[package]
+name = "papierprobe798"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+depot_journal = { path = "../Depot-798/crates/depot_journal" }
+depot_kern = { path = "../Depot-798/crates/depot_kern" }
+
+[[bin]]
+name = "papierprobe798"
+path = "papierbeleg.rs"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1

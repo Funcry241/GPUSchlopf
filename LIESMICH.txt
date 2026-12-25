@@ -5,26 +5,37 @@ Windows SDK müssen installiert sein. Der Bau erfolgt lokal.
 Falls GPUSchlopf r16 (03d65d3) läuft, das Fenster offen lassen.
 Sonst im Repository Dienst starten.cmd öffnen.
 
-Papierlauf.cmd im selben Ordner startet den mit Satzmaus in Beitrag 34
+Papierlauf.cmd im selben Ordner startet den mit Satzmaus in Beitrag 36
 abgestimmten Einzeltest. DepotSchlopf vorher regulär schließen, auch
 den Dienst. Andere GPU-Aufträge beenden. Nur Papiergeld verwenden.
-Der Starter legt bei jedem Versuch einen neuen Ordner unter
-%LOCALAPPDATA%\GPUSchlopf-Test an. Er holt DepotSchlopf PR 799 und
-prüft c4f32402ec8cbe95fc2f4589ec2e1ad8baa44c3d vor dem Auschecken.
-Bei geändertem Kopf abbrechen und neu abstimmen. Der Testordner
-übernimmt keine Daten aus Deiner vorhandenen Installation.
-Git-Zugriff auf DepotSchlopf und Platz für einen lokalen Build sind nötig.
+Der Starter nutzt %LOCALAPPDATA%\GPUSchlopf-Test\Depot-798 und prüft
+den vollständigen Kopf von DepotSchlopf #798 vor dem Checkout:
+d60748b08bf9e4bf326e301d2ee923d28e023326.
+Ein sauberer Testordner mit genau diesem Stand oder Vorgänger 6d95767
+bleibt samt Papierjournal und angefangenen Downloads erhalten. Eine
+Fortsetzung setzt voraus, dass der Server den Rest der Datei liefert.
+Bei abweichendem Stand, lokalen Quelländerungen oder belegtem Port
+47410 bricht der Starter ab. Keine Ordner löschen oder Daten kopieren.
+
+Bei einem neuen Testordner erzeugt eine lokal gebaute Rust-Hilfe genau
+eine ausdrücklich synthetische Nachricht mit der Testkennung tagesschau.
+Dazu verwendet sie die Journalbibliothek des geprüften Depot-Stands.
+Ein bestehendes Journal bleibt unangetastet. Bereits verarbeitete Belege
+lösen keinen weiteren Auftrag aus. Die normale Installation wird nicht
+verwendet. Für den ersten Bau sind Git-Zugriff und Cargo nötig.
 
 1. Vorher die Zusagen je PCI-Karte im Starter notieren.
-2. In der Schaltwarte den laufenden Stand c4f3240 und Papiergeld prüfen.
+2. In der Schaltwarte den laufenden Stand d60748b und Papiergeld prüfen.
    Bei anderem Stand abbrechen. Kein Update von main übernehmen.
-3. Eine lokale Modellanalyse ausführen. Die fertige Antwort prüfen.
-   Erst dann im Starter eine Taste drücken. Die zweite Bilanz erscheint.
-4. Eine gestiegene Zahl von Zusagen und die fertige Antwort getrennt
-   festhalten. Ohne Zuwachs ist der Dienstweg unbelegt. Bei fehlerhaftem
-   Verbindungsgruß kann PR 799 lokal weiterrechnen. Die Bilanz ordnet
-   keine einzelne Antwort einem bestimmten Auftrag zu. Bei Neustart des
-   GPU-Dienstes sind die Zähler nicht vergleichbar.
+3. Die automatische Prüfung beginnt frühestens nach zwei Minuten.
+   Eine angezeigte Sperrfrist und laufende Downloads abwarten. Unter „Letzter Lauf“ müssen
+   für diesen Lauf „GPUSchlopf · anfragen, besitzer, rechnen, fertig
+   bestätigt“ und „Ollama-Antwort“ stehen. Ein Zeitablauf bei der
+   Modellvorbereitung zählt nicht als Beleg.
+4. Im Starter eine Taste drücken und die zweite Bilanz vergleichen.
+   Nur bei mehr Zusagen und passendem Beleg ist der Test bestanden.
+   Die Bilanz allein ordnet keine Antwort einem bestimmten Auftrag zu.
+   Nach einem Neustart des GPU-Dienstes sind die Zähler nicht vergleichbar.
 
 Kein Paralleltest, kein Merge und kein Neustart während dieses Tests.
 Anschließend DepotSchlopf im Testordner regulär beenden. Der Ordner
