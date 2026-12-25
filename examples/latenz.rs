@@ -45,6 +45,7 @@ fn probe(dir: &Path) -> io::Result<()> {
     let mut c = Client::connect(dir)?;
     let verbinden = t.elapsed().as_nanos();
     c.refresh()?;
+    let mut innen = Vec::with_capacity(WARM);
     let mut cycles = Vec::with_capacity(WARM);
     let mut results = Vec::with_capacity(PAIRS + WARM);
     for i in 1..=PAIRS {
@@ -69,13 +70,14 @@ fn probe(dir: &Path) -> io::Result<()> {
         results.push(dt);
         assert_eq!(c.warm()?[0], 0);
         cycles.push(t.elapsed().as_nanos());
+        innen.push(u128::from(r[7]));
         thread::sleep(Duration::from_millis(11));
     }
     assert_eq!(c.release()?[0], 0);
     drop(c);
 
     println!("{verbinden}");
-    for ns in results.into_iter().chain(cycles) {
+    for ns in results.into_iter().chain(cycles).chain(innen) {
         println!("{ns}")
     }
     Ok(())
@@ -96,6 +98,7 @@ fn main() -> io::Result<()> {
         return Err(io::Error::other("Pfad zur r17-Probe fehlt"));
     };
     let paths = [Path::new(old).to_path_buf(), std::env::current_exe()?];
+    let mut phasen = Vec::new();
     let mut samples = [(); 3].map(|_| [Vec::new(), Vec::new()]);
     for i in [0, 1, 1, 0, 1, 0, 0, 1] {
         let dir = std::env::temp_dir().join(format!("gpu-latenz-{}-{}", std::process::id(), now()));
@@ -126,7 +129,20 @@ fn main() -> io::Result<()> {
             .map(str::parse::<u128>)
             .collect::<Result<Vec<_>, _>>()
             .map_err(io::Error::other)?;
-        assert_eq!(values.len(), PAIRS + 2 * WARM);
+        assert_eq!(values.len(), PAIRS + 3 * WARM);
+        let (values, innen) = values.split_at(PAIRS + 2 * WARM);
+        if i == 1 {
+            assert!(
+                innen.iter().any(|&v| v > 0),
+                "Kein bestätigter r18-Ereigniskanal"
+            );
+            phasen.extend(
+                values[PAIRS..PAIRS + WARM]
+                    .iter()
+                    .copied()
+                    .zip(innen.iter().copied()),
+            );
+        }
         for (j, chunk) in [
             &values[..PAIRS],
             &values[PAIRS..PAIRS + WARM],
@@ -144,6 +160,17 @@ fn main() -> io::Result<()> {
             );
         }
     }
+    let mut dienst: Vec<_> = phasen.iter().map(|&(_, d)| d).collect();
+    let mut weg: Vec<_> = phasen
+        .iter()
+        .map(|&(gesamt, d)| gesamt.saturating_sub(d))
+        .collect();
+    let lang = phasen.iter().filter(|&&(g, _)| g > 100000).count();
+    let aussen = phasen
+        .iter()
+        .filter(|&&(g, d)| g > 100000 && d < g / 2)
+        .count();
+    println!("Warm r18 p99 Dienst {} ns, Rest {} ns. Ueber 100 us {lang}, davon ueberwiegend ausserhalb des Dienstes {aussen}",p99(&mut dienst),p99(&mut weg));
     for (name, [mut a, mut b]) in ["Paar", "Warm", "Zyklus"].into_iter().zip(samples) {
         let ax = p99(&mut a);
         let bx = p99(&mut b);

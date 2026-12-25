@@ -139,10 +139,16 @@ beide Seiten die Pipe aus. Ohne gemeinsames Angebot läuft der alte Ablauf.
 
 Jede Verbindung hat einen eigenen 64-Byte-Rahmen mit vorangestellter Folgenummer
 und einem Zustandswort. Der Client prüft bei den kurzen Aufrufen 2, 4, 5 und 7
-die Antwort bis zu 25 µs aktiv. Danach wartet er auf das Ereignis. Ein atomarer
+die Antwort bis zu 25 µs aktiv, beim Aufwecken (7) bis zu 50 µs. Danach wartet er auf das Ereignis. Ein atomarer
 Wechsel entscheidet, ob ein Wecksignal nötig ist. Die übrigen Aufrufe warten sofort.
-Bei einem Paar sind damit bis zu 50 µs aktive Wartezeit vorgesehen, entsprechend
-0,5 Prozent eines CPU-Kerns bei 100 Paaren pro Sekunde, ohne Betriebssystemkosten.
+Bei Zusage und Freigabe sind bis zu 50 µs aktive Wartezeit vorgesehen,
+bei Wiederaufnahme und Warmmeldung bis zu 75 µs. Das entspricht bei 100
+Zyklen pro Sekunde bis zu 0,75 Prozent eines Kerns ohne Betriebssystemkosten.
+Beim Ereigniskanal fordert resume mit Wort 7 gleich 1 die Dauer im Dienst an.
+Antwortwort 7 liefert bei Erfolg die Nanosekunden vom gelesenen Rahmen
+bis vor die Rückgabe, inklusive Sperren, Buchung und ggf. Sensorwartezeit.
+Die Probe zieht diese Dauer für jede Anfrage einzeln von der Gesamtdauer ab.
+Der Rest enthält Clientarbeit, Transport und Wartezeiten an den Übergängen.
 Die Gegenseite prüft die Nummer nach jedem Wecken. Es gibt höchstens eine offene
 Anfrage. Die Pipe bleibt als unabhängige Abbruchmeldung offen. Ein zusätzlicher
 Thread pro aktiver Verbindung wartet ohne Abfragetakt. Bei ausbleibender Antwort

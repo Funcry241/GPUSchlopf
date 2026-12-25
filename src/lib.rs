@@ -265,7 +265,11 @@ impl Client {
         self.call([3, 0, 0, 0, 0, 0, 0, 0])
     }
     pub fn resume(&mut self, duration_ms: u64) -> io::Result<Frame> {
-        self.call([7, 0, 0, 0, 0, duration_ms, 0, 0])
+        #[cfg(windows)]
+        let messen = u64::from(self.ereigniskanal());
+        #[cfg(not(windows))]
+        let messen = 0;
+        self.call([7, 0, 0, 0, 0, duration_ms, 0, messen])
     }
     pub fn warm(&mut self) -> io::Result<Frame> {
         self.call([4, 0, 0, 0, 0, 0, 0, 0])
@@ -448,6 +452,7 @@ fn bedienen(s: &mut impl Transport, id: u64, version: u64, core: Shared) -> io::
             }
             continue;
         }
+        let warm = (f[0] == 7 && f[7] == 1).then(std::time::Instant::now);
         nutzung = nutzung.mit(f[0]);
         let result = {
             let mut c = core.lock().map_err(|_| io::Error::other("Planer"))?;
@@ -460,12 +465,15 @@ fn bedienen(s: &mut impl Transport, id: u64, version: u64, core: Shared) -> io::
                 }
             }
         };
-        let reply = match result {
+        let mut reply = match result {
             Some(r) => r,
             None => rx.recv().map_err(io::Error::other)?,
         };
         if f[0] == 11 && reply[0] == 0 {
             watch(&core, id);
+        }
+        if let Some(t) = warm.filter(|_| reply[0] == 0) {
+            reply[7] = t.elapsed().as_nanos().min(u64::MAX as u128) as u64;
         }
         if s.sende(reply).is_err() {
             break;

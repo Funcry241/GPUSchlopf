@@ -157,21 +157,20 @@ impl Kanal {
         Ok(std::array::from_fn(|i| w[i + 1].load(Relaxed)))
     }
     pub fn ruf(&mut self, f: Frame) -> io::Result<Frame> {
-        // Nur für kurze Buchungen. Kein aktives Warten auf Sensoren,
-        // Verbindungen oder nach bereits empfangenen Antworten.
+        // Nur kurze Buchungen. Beim Wiederaufnehmen nach einer Pause
+        // kann das Aufwecken des Dienstthreads etwas länger dauern.
         let kurz = matches!(f[0], 2 | 4 | 5 | 7);
         self.obj.sicht.worte()[9].store(if kurz { FRAGE } else { WARTET }, Relaxed);
         self.senden(f);
         let frage = griff(&self.obj.frage);
         let antwort = griff(&self.obj.antwort);
         if kurz {
+            let grenze = std::time::Duration::from_micros(if f[0] == 7 { 50 } else { 25 });
             let start = std::time::Instant::now();
             // SAFETY: Der eigene Griff ist bis nach dem Aufruf gültig.
             unsafe { SetEvent(frage) }.map_err(fehler)?;
             let status = &self.obj.sicht.worte()[9];
-            while status.load(Acquire) == FRAGE
-                && start.elapsed() < std::time::Duration::from_micros(25)
-            {
+            while status.load(Acquire) == FRAGE && start.elapsed() < grenze {
                 std::hint::spin_loop();
             }
             match status.compare_exchange(FRAGE, WARTET, AcqRel, Acquire) {
