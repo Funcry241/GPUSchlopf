@@ -47,3 +47,18 @@ mit realistischem Datenumfang, einer Referenz und überprüftem Ergebnis.
   Zeitverlust nur mit passender lokaler Referenz und gleicher Messgrenze ausweisen.
 - Den Aufwand der Anzeige selbst mitmessen. Messungen mit simulierten
   Geräten, fehlendem Treiber und echter Hardware getrennt kennzeichnen.
+
+## r4 · eine lokale Betriebsart
+
+- Der optimierte Build entsteht auf dem Zielrechner. GitHub prüft den
+  Quellstand und veröffentlicht ab r4 keine EXE. Keine routinemäßigen
+  PGO- oder Variantenbauten in der CI.
+- Eine Sitzung behält die Gerätedaten und liest Sensoren auf Anforderung.
+  Keine zyklischen Starts. Fehler eines Sensors dürfen keine erfundenen
+  Nullwerte erzeugen. Windows- und NVML-Aufrufe bleiben in eigenen Modulen.
+- Ersten Start, weitere Starts, frische Folgeabfragen und Cache-Treffer
+  getrennt beurteilen. Vergleichswerte brauchen dieselbe Ausgabeart.
+  Normalbetrieb und Prüfwerkzeug teilen keine Referenzdatei.
+- Der lokale Prozess verwaltet ausschließlich logische Vormerkungen.
+  Bei Prozessabbruch verfallen diese. Vor produktiver Arbeit über
+  Prozessgrenzen sind Absturz, Wiederverbindung und Besitz neu zu prüfen.

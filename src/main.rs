@@ -1,149 +1,188 @@
 #![deny(unsafe_code)]
+mod buch;
+mod hardware;
 mod messwerte;
+#[allow(unsafe_code)]
+mod nv;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod win;
 mod zeit;
-use messwerte::{Card, Memory};
-use nvml_wrapper::{enum_wrappers::device::TemperatureSensor, Nvml};
-use std::{process::ExitCode, time::Instant};
 
-fn open() -> Result<Nvml, String> {
+use std::{
+    fmt::Write as _,
+    io::{self, BufRead, Write},
+    process::ExitCode,
+    time::{Duration, Instant},
+};
+use zeit::Zeit;
+const TTL: Duration = Duration::from_millis(250);
+fn valid(age: Duration, complete: bool) -> bool {
+    complete && age < TTL
+}
+fn send(out: &str) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(out.as_bytes())?;
+    stdout.flush()
+}
+fn run() -> io::Result<bool> {
+    let started = Instant::now();
     #[cfg(windows)]
-    let result = Nvml::builder().lib_path(win::library()?.as_os_str()).init();
-    #[cfg(not(windows))]
-    let result = Nvml::init();
-    result.map_err(|e| format!("NVML: {e}"))
-}
-
-fn read(nv: &Nvml, index: u32) -> Result<Card, nvml_wrapper::error::NvmlError> {
-    let d = nv.device_by_index(index)?;
-    Ok(Card {
-        name: d.name()?,
-        bus: d.pci_info()?.bus_id,
-        memory: d.memory_info().ok().map(|m| Memory {
-            total: m.total,
-            used: m.used,
-            free: m.free,
-        }),
-        load: d.utilization_rates().ok().map(|u| u.gpu),
-        temp: d.temperature(TemperatureSensor::Gpu).ok(),
-        power: d.power_usage().ok(),
-    })
-}
-
-fn nvidia() -> Result<Option<String>, String> {
-    let nv = open()?;
-    let count = nv.device_count().map_err(|e| e.to_string())?;
-    if count == 0 {
-        return Err("Keine NVIDIA-Geräte gemeldet.".into());
-    }
-    let driver = nv.sys_driver_version().unwrap_or_else(|_| "–".into());
-    println!("\nNVIDIA-Messwerte (– = nicht verfügbar)");
-    let mut key = format!(
-        "r3/{}/{}/{driver}",
-        std::env::consts::OS,
-        std::env::consts::ARCH
-    );
-    let mut complete = driver != "–";
-    let mut failed = false;
-    for index in 0..count {
-        match read(&nv, index) {
-            Ok(card) => {
-                use std::fmt::Write;
-                complete &= card.memory.is_some();
-                write!(key, "/{}/{}", card.bus, card.name).unwrap();
-                println!("\n{card} · Treiber {driver}");
-            }
-            Err(e) => {
-                eprintln!("NVIDIA-Gerät {index}: {e}");
-                failed = true;
-            }
+    let dxgi = {
+        fn query() -> (String, Duration) {
+            let t = Instant::now();
+            let text = match win::adapters() {
+                Ok(list) if list.is_empty() => "DXGI: keine Hardwareadapter gemeldet.".into(),
+                Ok(list) => format!("Windows-Grafikadapter (DXGI):\n{}", list.join("\n")),
+                Err(e) => format!("DXGI-Abfrage fehlgeschlagen: {e}"),
+            };
+            (text, t.elapsed())
         }
+        std::thread::Builder::new()
+            .spawn(query)
+            .map_err(|_| query())
+    };
+    let t = Instant::now();
+    let mut session = nv::Session::open();
+    let opened = t.elapsed();
+    let mut measured = Instant::now();
+    if let Ok(s) = session.as_mut() {
+        s.refresh();
     }
-    if failed {
-        Err("Bestandsaufnahme unvollständig.".into())
-    } else {
-        Ok(complete.then_some(key))
-    }
-}
-
-fn main() -> ExitCode {
-    let start = Instant::now();
-    let mut timing = false;
-    let mut pause = cfg!(windows);
-    for a in std::env::args_os().skip(1) {
-        if a == "--zeiten" {
-            timing = true;
-        }
-        if a == "--ohne-pause" {
-            pause = false;
-        }
-    }
-    println!(
-        "GPUSchlopf r3 · {} · {} {}",
+    let first = measured.elapsed();
+    let t = Instant::now();
+    let system = hardware::describe();
+    let cpu = t.elapsed();
+    let mut out = String::with_capacity(2400);
+    writeln!(
+        out,
+        "GPUSchlopf r4 · {} · {} {}\n{system}",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH
-    );
-    #[cfg(not(windows))]
-    let dxgi_ok = true;
+    )
+    .unwrap();
     #[cfg(windows)]
-    let dxgi_ok = {
-        let t = timing.then(Instant::now);
-        let adapters = win::adapters();
-        let success = adapters.is_ok();
-        match adapters {
-            Ok(list) if list.is_empty() => println!("DXGI: keine Hardwareadapter gemeldet."),
-            Ok(list) => {
-                println!("Windows-Grafikadapter (DXGI):");
-                for name in list {
-                    println!("{name}");
-                }
-            }
-            Err(e) => eprintln!("DXGI-Abfrage fehlgeschlagen: {e}"),
+    {
+        let (text, duration) = match dxgi {
+            Ok(worker) => worker.join().map_err(|_| io::Error::other("DXGI-Thread"))?,
+            Err(result) => result,
+        };
+        writeln!(
+            out,
+            "{text}\nDXGI parallel bei verfügbarem Thread: {duration:.3?}"
+        )
+        .unwrap();
+    }
+    writeln!(out, "CPU/RAM: {cpu:.3?}").unwrap();
+    let mut s = match session {
+        Ok(s) => s,
+        Err(e) => {
+            writeln!(
+                out,
+                "NVML nicht verfügbar: {e}\nDauer: {}",
+                Zeit(started.elapsed().as_micros() as u64)
+            )
+            .unwrap();
+            send(&out)?;
+            return Ok(false);
         }
-        if let Some(t) = t {
-            println!("DXGI: {:.3?}", t.elapsed());
-        }
-        success
     };
-    let t = timing.then(Instant::now);
-    let result = nvidia();
-    let elapsed = t.map(|x| x.elapsed());
-    let reference = match &result {
-        Ok(Some(key)) if dxgi_ok => {
-            if timing {
-                println!("Messkennung: {key}");
+    let identity = opened.saturating_sub(s.loading + s.init);
+    writeln!(
+        out,
+        "NVML Laden: {:.3?} | Init: {:.3?} | Geräte: {identity:.3?} | Sensoren: {first:.3?}",
+        s.loading, s.init
+    )
+    .unwrap();
+    out.push_str("Eingabetaste aktualisiert · q beendet · – = nicht verfügbar\n");
+    let mut snapshot = String::with_capacity(1200);
+    let mut book = buch::Buch::default();
+    let mut initial = true;
+    let input = io::stdin();
+    let mut stdin = input.lock();
+    let mut command = String::new();
+    let mut start = started;
+    loop {
+        let age = measured.elapsed();
+        let cached = !initial && command.trim().is_empty() && valid(age, s.complete());
+        if !cached {
+            if !initial {
+                measured = Instant::now();
+                s.refresh();
             }
-            zeit::reference(key)
+            snapshot.clear();
+            s.render(&mut snapshot, initial);
         }
-        _ => None,
-    };
-    let now = start.elapsed().as_micros() as u64;
-    let status = match result {
-        Ok(_) => ExitCode::SUCCESS,
+        if cached {
+            writeln!(out, "Zwischenspeicher · Alter {} ms", age.as_millis()).unwrap();
+        } else {
+            out.push_str("Frische Abfrage\n");
+        }
+        if !command.trim().is_empty() {
+            let status = book.auftrag(&command, |bus| s.free(bus));
+            match status {
+                Ok(msg) => writeln!(out, "{msg}"),
+                Err(msg) => writeln!(out, "Abgelehnt: {msg}"),
+            }
+            .unwrap();
+        }
+        out.push_str(&snapshot);
+        book.zeige(&mut out);
+        if !s.complete() {
+            out.push_str("Unvollständige Messung\n");
+        }
+        writeln!(
+            out,
+            "Dauer bis Ausgabe: {}",
+            Zeit(start.elapsed().as_micros() as u64)
+        )
+        .unwrap();
+        let t = Instant::now();
+        send(&out)?;
+        let printed = t.elapsed();
+        let total = start.elapsed();
+        // Der Abschluss markiert im Pipe-Vergleich das Ende einer Antwort.
+        send(&format!(
+            "Ausgabe: {printed:.3?} | Fertig: {}\n",
+            Zeit(total.as_micros() as u64)
+        ))?;
+        initial = false;
+        out.clear();
+        command.clear();
+        if stdin.read_line(&mut command)? == 0 || command.trim().eq_ignore_ascii_case("q") {
+            break;
+        }
+        start = Instant::now();
+    }
+    let complete = s.complete();
+    let t = Instant::now();
+    drop(s);
+    send(&format!("NVML-Abbau: {:.3?}\n", t.elapsed()))?;
+    Ok(complete)
+}
+fn main() -> ExitCode {
+    match run() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
         Err(e) => {
             eprintln!("{e}");
             ExitCode::FAILURE
         }
-    };
-    if let Some(duration) = elapsed {
-        println!("NVML inklusive Ausgabe: {duration:.3?}\nGesamt ab main: {now}us");
     }
-    print!("Dauer: {}", zeit::Zeit(now));
-    if let Some(old) = reference {
-        println!(
-            " | gegenüber r2 ({}): {}",
-            zeit::Zeit(old),
-            zeit::delta(old, now)
-        );
-    } else {
-        println!(" | kein passender r2-Vergleich");
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cache_grenze() {
+        assert!(valid(Duration::from_millis(249), true));
+        assert!(!valid(TTL, true));
+        assert!(!valid(Duration::ZERO, false));
     }
-    if pause {
-        println!("\nZum Schließen Eingabetaste drücken.");
-        let _ = std::io::stdin().read_line(&mut String::new());
+    #[test]
+    fn zeitformat() {
+        assert_eq!(Zeit(300000).to_string(), "0,300 s");
+        assert_eq!(Zeit(325).to_string(), "325 µs");
     }
-    status
 }

@@ -1,62 +1,93 @@
-# GPUSchlopf · r3
+# GPUSchlopf r4
 
-Die Windows-x64-EXE liest Grafikadapter direkt über DXGI und NVIDIA-Messwerte
-über die Treiberbibliothek NVML. Sie startet keine Kindprozesse, installiert
-keinen Dienst und sendet keine Daten. Unter Linux wird nur NVML abgefragt.
+Lokale Hardwareauskunft mit einer dauerhaft geöffneten NVML-Sitzung.
+Der Prozess wartet auf Eingaben. Er installiert keinen Windows-Dienst,
+öffnet keinen Netzwerkport und lädt keine Modelle.
 
-## Sofort starten
+## Windows x64
 
-Unter **Actions → Windows x64** das Artefakt **GPUSchlopf-Windows-x64-r3**
-entpacken und **gpuschlopf.exe** öffnen. Die Schlusszeile zeigt die aktuelle
-Dauer ab Programmeinstieg bis nach der Abfrage. Die Wartezeit auf die
-Eingabetaste zählt nicht mit. Für Skripte gilt "gpuschlopf.exe --ohne-pause".
-Mit "--zeiten" erscheinen zusätzlich die einzelnen Zeiten.
+Im geklonten Repository mit aktuellem Rust Stable und den MSVC-Buildwerkzeugen:
 
-DXGI überspringt Softwareadapter. NVIDIA-Geräte werden unabhängig aufgelistet,
-auch wenn sie in der Windows-Liste fehlen. Die beiden Listen nicht addieren.
-NVML kommt aus dem Systemverzeichnis oder dem NVIDIA-Unterordner NVSMI
-unter Program Files. Eine fehlende Bibliothek, keine NVIDIA-Karte oder eine
-unlesbare Geräteidentität führen zu Exitcode 1. Bereits verfügbare Daten
-bleiben sichtbar. Fehlende Sensorwerte erscheinen als Strich. Die
-Speicherwerte stammen direkt vom Treiber und sind Momentaufnahmen in MiB.
+~~~powershell
+git pull --ff-only
+.\tools.cmd
+.\target\release\gpuschlopf.exe
+~~~
 
-## Einmalig auf dem eigenen Rechner vergleichen
+Die Projektkonfiguration setzt target-cpu=native für den Bau auf dem
+Zielrechner. Release verwendet Optimierungsstufe 3, Fat LTO, eine Codegen-Einheit
+und panic abort. Nach einem CPU-Wechsel mit einem frischen Zielverzeichnis
+neu bauen. Keine EXE zwischen Rechnern übertragen. GitHub führt die Prüfung
+in einem temporären Verzeichnis aus und veröffentlicht keine Binärpakete.
 
-1. Statt des Einzelpakets **GPUSchlopf-Vergleich-r2-r3** vollständig in
-   einen eigenen beschreibbaren Ordner entpacken.
-2. **vergleich.exe** starten. Nur dieses getrennte Messwerkzeug startet beide
-   Programme. Das enthaltene historische r2 verwendet seine alten Hilfsprogramme.
-3. Danach **gpuschlopf.exe** im selben Ordner starten. Für den Alltag genügen
-   diese Datei und die erzeugte **r2.referenz**.
+**Enter** fragt erneut ab. **q** oder das Ende der Eingabe schließt den
+Treiberzugang und beendet den Prozess. Ein Snapshot unter 250 ms kann mehrere
+Anfragen bedienen. Das Alter steht bei jeder Wiederverwendung dabei. Es gibt
+keinen periodischen Abruf. Bei Treiberwechsel oder Gerätetausch neu starten.
 
-Der Vergleich verwirft je einen Aufwärmlauf und wechselt für 20 Messpaare
-die Reihenfolge. Die externe Stoppuhr erfasst Start bis Prozessende,
-Median und p95. Über 10 % Rückschritt im Median liefert Exitcode 1.
-Die normale Anzeige vergleicht dagegen die Dauer ab main mit dem r2-Median
-ab main. Sie schätzt den Unterschied zum früheren Lauf, einschließlich
-Ausgabe und Schwankungen der Systemlast. Die Vergleichsläufe schreiben
-in eine Pipe, die interaktive Ausgabe kann langsamer sein. Die Referenz
-enthält Zeit, Betriebssystem, Architektur, NVIDIA-Treiber, PCI-Adressen
-und Kartennamen. Sie bleibt lokal. Nach Rechnerwechsel neu messen.
-Bei fehlender oder unpassender Referenz, unvollständigem Speicherabruf
-oder DXGI-Fehler erscheint keine Ersparnis. Zum Zurücksetzen die Datei löschen.
+### Welche Daten werden gelesen?
 
-Der Windows-Runner prüft den Sonderfall ohne NVIDIA-Bibliothek mit
-"--ohne-treiber". Er schreibt dabei keine Referenz. Die Zahlen dieses Laufs
-sind keine Messung der GPU-Telemetrie. Die Vergleichsbasis ist der Commit
-8849b5ed083ee7f24eec01e3617ab117b78d4014 mit demselben Compilerprofil.
+- Einmalig CPU-Hersteller und Modell, nutzbare SIMD-Erweiterungen, physische
+  Kerne und logische Prozessoren, RAM, Cache, NUMA, Grafikadapter, PCI-Adresse
+  und maximale PCIe-Anbindung. Unter Windows x64 summiert r4 die Cache-Einträge
+  je Stufe und gibt die Zahl logischer CPUs je NUMA-Knoten aus. Linux liest
+  verfügbare Angaben aus procfs und sysfs, die Cacheangaben beziehen sich auf CPU 0.
+- DXGI läuft beim Start möglichst parallel zu NVML. Das lokale Startbudget
+  gilt nur für GPUSchlopf und den ersten Adapterknoten. Es ist kein allgemeiner
+  Speicherfreibrief. DXGI und NVML können unterschiedliche Geräte listen.
+- Laufend auf Anfrage Speicher, Auslastung, Temperatur, Leistung und aktuelle
+  PCIe-Verbindung. Ein Strich bezeichnet fehlende Messwerte. Die Lastmessung
+  des Treibers hat ein eigenes Zeitfenster. Eine frische Abfrage kann deshalb
+  denselben Wert ergeben. NVML ist Teil des NVIDIA-Treibers. CUDA ist nicht nötig.
 
-## Entwicklung
+### Speicher vormerken
 
-Rust Stable, cargo test --locked, cargo clippy --locked --all-targets -- -D warnings.
-Das portable Profil tuned verwendet Stufe 3, Fat LTO, eine Codegen-Einheit und
-panic abort. Unter Windows erstellt tools\profile.cmd zusätzlich release und
-target\native\tuned für den eigenen Prozessor. Für optionales Profiltraining
-unter Windows x64 MSVC erst "rustup component add llvm-tools-preview --toolchain stable",
-dann "tools\profile.cmd pgo" mit funktionierender NVIDIA-Abfrage ausführen.
-Die fünf Trainingsläufe instrumentieren die Anwendung. Ergebnis unter target\pgo\tuned.
-Native und PGO nur lokal einsetzen und separat gegen tuned messen.
+Die folgenden Eingaben verwenden beispielhafte Kennungen und MiB. Die PCI-Adresse
+muss der Ausgabe entsprechen. Bei einer Vormerkung wird immer frisch abgefragt.
 
-Der Rust-Code erlaubt unsichere Aufrufe ausschließlich in src/win.rs für
-die typisierten Windows-Bindungen. NVML wird über nvml-wrapper geladen.
-Rechenaufträge und Modelle sind noch nicht aktiv. Siehe [Projektkodex](KODEX.md).
+~~~text
+reserviere A 00000000:01:00.0 1024 2048
+frei A
+~~~
+
+Die letzte Zahl ist optional und bezeichnet das vom Aufrufer gemeldete,
+bereits um dessen Zusagen bereinigte Restbudget. Die Sitzung verarbeitet
+Anfragen seriell und zieht offene Zusagen vom freien Speicher ab. Das ist
+konservativ, falls der Treiber eine Zuteilung schon erfasst hat. Die Buchung
+allokiert keinen VRAM. Fremde Prozesse sind nicht gebunden. Die Vormerkungen
+gelten nur innerhalb einer Instanz und enden bei Freigabe oder Prozessende.
+Eine projektübergreifende Verbindung mit mehreren unabhängigen Clients und
+die eigentliche Auftragsausführung sind noch offen.
+
+## Lokaler Vergleich mit r3
+
+~~~powershell
+.\tools.cmd vergleich
+~~~
+
+Das Werkzeug entnimmt r3 (260de9a) aus dem lokalen Git-Verlauf, ohne
+den Arbeitsstand umzuschalten. Es kompiliert beide Revisionen mit der lokalen
+CPU-Konfiguration. Der Vergleich braucht eine vollständige Git-Historie bis r3,
+zwei erfolgreiche Hardwareabfragen und einen funktionierenden Treiber.
+Die CI verwendet stattdessen eine getrennte Testbibliothek mit zwei Geräten.
+
+Der erste beobachtete Start wird separat protokolliert. Er garantiert keinen
+kalten Betriebssystem-Cache. Dann folgen 20 Paare in wechselnder Reihenfolge.
+Die äußere Stoppuhr erfasst jeweils Programmstart bis zur vollständigen Antwort
+über eine Pipe sowie separat bis zum Prozessende. r3 baut NVML vor der Antwort
+ab, r4 erst beim Beenden. Anschließend folgen 20 frische Anfragen in einer r4-
+Sitzung mit jeweils 260 ms Abstand und direkt danach 20 Cache-Treffer. Die Pause
+liegt außerhalb der Messung. Die Gegenprobe ist ein r3-Neustart je Anfrage.
+Der Vergleich verlangt identische GPU-Namen und PCI-Adressen sowie Speicherwerte
+für alle Geräte. Bei einer mehr als 10 % langsameren frischen Folgeabfrage
+gegenüber r3 scheitert die Prüfung.
+
+Die normale Anzeige nennt die Zeit ab Programmeinstieg bzw. eingelesener
+Anfrage bis zur Ausgabe und einschließlich der gebündelten Hauptausgabe.
+Die abschließende Zeitzeile ist dabei ausgenommen. Es wird keine alte
+r2.referenz mehr gelesen. Nur der getrennte Vergleich beziffert die
+Ersparnis innerhalb derselben Messanordnung. Konsolenzeiten und Pipe-Zeiten
+nicht vermischen. Die CI-Zahlen mit simulierten Geräten sagen nichts über die
+Treiberzeit auf dem Zielrechner aus.
+
+[Projektkodex](KODEX.md)

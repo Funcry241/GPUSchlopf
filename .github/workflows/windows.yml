@@ -1,4 +1,4 @@
-name: Windows x64
+name: Windows x64 Quellprüfung
 on:
   push:
     branches: [main]
@@ -9,7 +9,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     defaults:
       run:
         shell: cmd
@@ -17,33 +17,23 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
-      - run: rustc +stable -vV
-      - run: cargo +stable fmt --check
-      - run: cargo +stable clippy --locked --all-targets -- -D warnings
-      - run: cargo +stable test --locked
-      - run: tools\profile.cmd
-      - run: cargo +stable build --locked --profile tuned --bin gpuschlopf --example vergleich
-      - uses: actions/checkout@v6
-        with:
-          ref: 8849b5ed083ee7f24eec01e3617ab117b78d4014
-          path: target/basis
-          persist-credentials: false
-      - run: cargo +stable build --manifest-path target/basis/Cargo.toml --locked --profile tuned --target-dir target/alt
-      - name: Vergleich ohne NVIDIA-Treiber
+      - run: rustup override set stable
+      - run: rustc -vV
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - name: Zwei simulierte GPUs · keine Veröffentlichung
         run: |
-          mkdir ab
-          copy target\alt\tuned\gpuschlopf.exe ab\r2.exe
-          copy target\tuned\examples\vergleich.exe ab\
-          copy target\tuned\gpuschlopf.exe ab\
-          ab\vergleich.exe --ohne-pause --ohne-treiber
-      - uses: actions/upload-artifact@v7
-        with:
-          name: GPUSchlopf-Windows-x64-r3
-          path: target/tuned/gpuschlopf.exe
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        with:
-          name: GPUSchlopf-Vergleich-r2-r3
-          path: ab/*.exe
-          if-no-files-found: error
+          mkdir "target\mock\NVIDIA Corporation\NVSMI"
+          rustc --edition 2021 --crate-type cdylib -O tests\mock\nvml.rs -o "target\mock\NVIDIA Corporation\NVSMI\nvml.dll" || exit /b 1
+          call tools.cmd || exit /b 1
+          cargo build --release --locked --example vergleich || exit /b 1
+          git archive --format=tar -o target\r3.tar 260de9ae9d5d4a1c50a3a19cdc96a7e7c0893d25 || exit /b 1
+          mkdir target\alt
+          tar -xf target\r3.tar -C target\alt || exit /b 1
+          cargo build --manifest-path target\alt\Cargo.toml --locked --profile tuned --target-dir target\basis-build || exit /b 1
+          set "ProgramFiles=%CD%\target\mock"
+          target\release\gpuschlopf.exe <nul || exit /b 1
+          target\release\examples\vergleich.exe target\basis-build\tuned\gpuschlopf.exe target\release\gpuschlopf.exe

@@ -30,3 +30,9 @@ rustc-ice-*.txt
 *.safetensors
 .env
 /r2.referenz
+
+# Lokale Builds
+*.exe
+*.dll
+*.profraw
+*.profdata

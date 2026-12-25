@@ -1,172 +1,171 @@
 #![forbid(unsafe_code)]
 use std::{
+    io::{self, BufRead, BufReader, Write},
     path::Path,
-    process::{Command, ExitCode},
-    time::Instant,
+    process::{Child, ChildStdout, Command, Stdio},
+    time::{Duration, Instant},
 };
 
-struct Sample {
-    us: u128,
-    ids: Vec<String>,
-    inner: u64,
-    key: Option<String>,
+struct Running {
+    child: Child,
+    output: BufReader<ChildStdout>,
 }
-fn micros(raw: &str) -> Option<u64> {
-    for (unit, factor) in [
-        ("ms", 1000.),
-        ("µs", 1.),
-        ("us", 1.),
-        ("ns", 0.001),
-        ("s", 1e6),
-    ] {
-        if let Some(number) = raw.strip_suffix(unit) {
-            let x = number.parse::<f64>().ok()? * factor;
-            return (x.is_finite() && x > 0.).then(|| x.round() as u64);
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+impl Running {
+    fn start(path: &Path) -> io::Result<Self> {
+        let mut child = Command::new(path)
+            .arg("--ohne-pause")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let output = BufReader::new(child.stdout.take().unwrap());
+        Ok(Self { child, output })
+    }
+    fn finish(mut self) -> io::Result<()> {
+        self.child.stdin.take();
+        io::copy(&mut self.output, &mut io::sink())?;
+        if self.child.wait()?.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other("Messprogramm fehlgeschlagen"))
         }
     }
-    None
-}
-fn run(path: &Path, version: &str, missing: bool) -> Result<Sample, String> {
-    let t = Instant::now();
-    let out = Command::new(path)
-        .args(["--ohne-pause", "--zeiten"])
-        .output()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    let us = t.elapsed().as_micros();
-    let s = String::from_utf8_lossy(&out.stdout);
-    let errors = String::from_utf8_lossy(&out.stderr);
-    if !s.starts_with(&format!("GPUSchlopf {version} "))
-        || out.status.code() != Some(if missing { 1 } else { 0 })
-    {
-        return Err(format!(
-            "{version}: unerwarteter Status {}\n{s}\n{errors}",
-            out.status
-        ));
+    fn response(&mut self, old: bool) -> io::Result<String> {
+        let mut data = String::with_capacity(2400);
+        loop {
+            let begin = data.len();
+            if self.output.read_line(&mut data)? == 0 {
+                return Err(io::Error::other(format!("Antwort unvollständig: {data}")));
+            }
+            if data[begin..].starts_with(if old { "Dauer: " } else { "Ausgabe: " }) {
+                return Ok(data);
+            }
+        }
     }
-    #[cfg(windows)]
-    if !s.contains("Windows-Grafikadapter") && !s.contains("DXGI: keine Hardwareadapter") {
-        return Err(format!(
-            "Windows-Abfrage {version} fehlgeschlagen: {errors}"
-        ));
-    }
-    if missing
-        && !(errors.contains("nicht gefunden")
-            || errors.contains("nvml.dll fehlt")
-            || errors.contains("No such file")
-            || errors.contains("cannot open shared object file"))
-    {
-        return Err(format!("Unbekannter Ausfall: {errors}"));
-    }
-    let mut ids: Vec<_> = s
-        .lines()
-        .filter_map(|line| {
-            let (name, bus) = line.split_once("  (PCI ")?;
-            Some(format!("{name}/{}", bus.split([',', ')']).next()?))
-        })
-        .collect();
-    ids.sort();
-    if !missing && (ids.is_empty() || ids.len() != s.matches("VRAM gesamt").count()) {
-        return Err(format!("Unvollständige GPU-Messung: {s}"));
-    }
-    let inner = s
-        .lines()
-        .find_map(|x| x.strip_prefix("Gesamt ab main: ").and_then(micros))
-        .ok_or("Innere Zeit fehlt")?;
-    let key = s
-        .lines()
-        .find_map(|x| x.strip_prefix("Messkennung: ").map(str::to_owned));
-    Ok(Sample {
-        us,
-        ids,
-        inner,
-        key,
-    })
 }
 
-fn compare(dir: &Path, missing: bool) -> Result<(), String> {
-    let exe = |name: &str| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    let variants = [(exe("r2"), "r2"), (exe("gpuschlopf"), "r3")];
-    let mut reference = None;
-    let mut key = None;
-    let mut inner = [0u64; 20];
-    let mut samples = [[0u128; 20]; 2];
+fn identity(data: &str) -> io::Result<Vec<String>> {
+    let mut ids: Vec<_> = data
+        .lines()
+        .filter(|l| l.contains("  (PCI "))
+        .map(String::from)
+        .collect();
+    ids.sort();
+    if ids.is_empty()
+        || ids.len() != data.matches("VRAM gesamt").count()
+        || data.contains("fehlgeschlagen")
+        || data.contains("Unvollständige Messung")
+        || data.contains("nicht verfügbar.")
+    {
+        return Err(io::Error::other(format!(
+            "Kein vollständiger Vergleich: {data}"
+        )));
+    }
+    Ok(ids)
+}
+fn report(name: &str, times: &mut [u128]) -> f64 {
+    times.sort_unstable();
+    let n = times.len();
+    let median = (times[n / 2 - 1] + times[n / 2]) as f64 / 2e6;
     println!(
-        "{}",
-        if missing {
-            "Nur Fehlerpfad ohne NVIDIA-Bibliothek"
-        } else {
-            "Vollständiger Prozessstart mit NVIDIA-Abfrage"
-        }
+        "{name}: Median {median:.3} ms | p95 {:.3} ms",
+        times[(n * 95).div_ceil(100) - 1] as f64 / 1e6
     );
-    for round in 0..=20 {
-        for i in [round % 2, 1 - round % 2] {
-            let (path, version) = &variants[i];
-            let Sample {
-                us,
-                ids,
-                inner: time,
-                key: id,
-            } = run(path, version, missing)?;
-            if i == 1 && !missing {
-                let id = id.ok_or("Messkennung fehlt")?;
-                if key.get_or_insert_with(|| id.clone()) != &id {
-                    return Err("Messkennung geändert".into());
-                }
-            }
-            if i == 0 && round > 0 {
-                inner[round - 1] = time;
-            }
-            if reference.get_or_insert_with(|| ids.clone()) != &ids {
-                return Err(format!("Abweichende Geräte: {reference:?} und {ids:?}"));
-            }
-            if round > 0 {
-                samples[i][round - 1] = us;
-            }
-        }
-    }
-    println!("Geräte: {:?}", reference.unwrap());
-    for (i, s) in samples.iter_mut().enumerate() {
-        println!("{} µs: {s:?}", variants[i].1);
-        s.sort_unstable();
-        println!(
-            "Median {:.3} ms | p95 {:.3} ms",
-            median(s) / 1000.0,
-            s[18] as f64 / 1000.0
-        );
-    }
+    median
+}
+fn delta(label: &str, old: f64, new: f64) {
     println!(
-        "Zeitänderung r3 gegenüber r2: {:+.1} %",
-        100.0 * (median(&samples[1]) / median(&samples[0]) - 1.0)
+        "{label}: {:.6} s {} ({:+.1} %)",
+        (old - new).abs() / 1000.,
+        if new <= old { "gespart" } else { "länger" },
+        (new / old - 1.) * 100.
     );
-    if let Some(key) = key {
-        inner.sort_unstable();
-        let base = inner[9].midpoint(inner[10]);
-        std::fs::write(dir.join("r2.referenz"), format!("{base}\n{key}"))
-            .map_err(|e| e.to_string())?;
-        println!("Lokale r2-Referenz ab main: {base} µs");
+}
+fn main() -> io::Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    let r3 = args
+        .next()
+        .ok_or_else(|| io::Error::other("Pfade zu r3 und r4 angeben"))?;
+    let r4 = args
+        .next()
+        .ok_or_else(|| io::Error::other("Pfad zu r4 fehlt"))?;
+    let paths = [Path::new(&r3), Path::new(&r4)];
+    let mut ids = None;
+    let mut first = [[0; 20]; 2];
+    let mut whole = [[0; 20]; 2];
+    println!("Gleiche Ausgabe über Pipe, 20 Paare, wechselnde Reihenfolge");
+    for i in 0..=20 {
+        for j in [i % 2, 1 - i % 2] {
+            let start = Instant::now();
+            let mut app = Running::start(paths[j])?;
+            let data = app.response(j == 0)?;
+            let ready = start.elapsed().as_nanos();
+            app.finish()?;
+            let end = start.elapsed().as_nanos();
+            if !data.starts_with(if j == 0 {
+                "GPUSchlopf r3 "
+            } else {
+                "GPUSchlopf r4 "
+            }) {
+                return Err(io::Error::other("Falsche Version"));
+            }
+            let key = identity(&data)?;
+            if ids.get_or_insert_with(|| key.clone()) != &key {
+                return Err(io::Error::other("Geräte abweichend"));
+            }
+            if i == 0 {
+                println!(
+                    "Erster beobachteter Start r{}: {:.3} ms",
+                    3 + j,
+                    ready as f64 / 1e6
+                );
+            } else {
+                first[j][i - 1] = ready;
+                whole[j][i - 1] = end;
+            }
+        }
     }
-    if median(&samples[1]) > 1.10 * median(&samples[0]) {
-        return Err("Median mehr als 10 % über r2".into());
+    let old = report("r3 bis Antwort", &mut first[0]);
+    let new = report("r4 bis Antwort", &mut first[1]);
+    delta("Start", old, new);
+    report("r3 bis Ende", &mut whole[0]);
+    report("r4 bis Ende", &mut whole[1]);
+    let mut app = Running::start(paths[1])?;
+    app.response(false)?;
+    let mut fresh = [0; 20];
+    let mut cached = [0; 20];
+    for i in 0..20 {
+        std::thread::sleep(Duration::from_millis(260));
+        for cache in [false, true] {
+            let start = Instant::now();
+            app.child.stdin.as_mut().unwrap().write_all(b"\n")?;
+            let data = app.response(false)?;
+            let elapsed = start.elapsed().as_nanos();
+            if data.contains("Zwischenspeicher") != cache
+                || identity(&data)? != *ids.as_ref().unwrap()
+            {
+                return Err(io::Error::other("Ungültige Folgeabfrage"));
+            }
+            if cache {
+                cached[i] = elapsed;
+            } else {
+                fresh[i] = elapsed;
+            }
+        }
+    }
+    app.finish()?;
+    let warm = report("r4 frische Folgeabfrage", &mut fresh);
+    report("r4 Zwischenspeicher", &mut cached);
+    delta("Frische Folgeabfrage gegenüber r3-Neustart", old, warm);
+    if warm > old * 1.10 {
+        return Err(io::Error::other(
+            "Folgeabfrage mehr als 10 % langsamer als r3",
+        ));
     }
     Ok(())
-}
-fn median(s: &[u128; 20]) -> f64 {
-    (s[9] + s[10]) as f64 / 2.0
-}
-fn main() -> ExitCode {
-    let missing = std::env::args_os().any(|a| a == "--ohne-treiber");
-    let exe = std::env::current_exe().unwrap();
-    let result = compare(exe.parent().unwrap(), missing);
-    if let Err(e) = &result {
-        eprintln!("{e}");
-    }
-    if cfg!(windows) && !std::env::args_os().any(|a| a == "--ohne-pause") {
-        println!("Zum Schließen Eingabetaste drücken.");
-        let _ = std::io::stdin().read_line(&mut String::new());
-    }
-    if result.is_ok() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
 }

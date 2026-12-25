@@ -43,11 +43,72 @@ pub fn adapters() -> windows::core::Result<Vec<String>> {
             .iter()
             .position(|&x| x == 0)
             .unwrap_or(desc.Description.len());
+        use windows::core::Interface;
+        let mut budget = String::from("–");
+        if let Ok(a) = adapter.cast::<IDXGIAdapter3>() {
+            let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+            // SAFETY: Lebendes COM-Objekt und gültiger Ausgabepuffer.
+            if unsafe { a.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }
+                .is_ok()
+            {
+                budget = format!("{} MiB", info.Budget >> 20);
+            }
+        }
         list.push(format!(
-            "{} ({} MiB dediziert)",
+            "{} ({} MiB dediziert, eigenes Startbudget {budget})",
             String::from_utf16_lossy(&desc.Description[..end]),
             desc.DedicatedVideoMemory / 1048576
         ));
     }
     Ok(list)
+}
+
+pub fn system(out: &mut String) {
+    use std::fmt::Write;
+    use windows::Win32::System::SystemInformation::*;
+    let mut bytes = 0;
+    // SAFETY: Erst Puffergröße erfragen, dann ausreichend u64 für die
+    // 8-Byte-Ausrichtung reservieren. Keine Auswertung bei API-Fehler.
+    unsafe {
+        let _ = GetLogicalProcessorInformationEx(RelationAll, None, &mut bytes);
+        let mut data = vec![0u64; (bytes as usize).div_ceil(8)];
+        let info = if bytes > 0
+            && GetLogicalProcessorInformationEx(
+                RelationAll,
+                Some(data.as_mut_ptr().cast()),
+                &mut bytes,
+            )
+            .is_ok()
+            && bytes as usize <= data.len() * 8
+        {
+            crate::hardware::topology(std::slice::from_raw_parts(
+                data.as_ptr().cast(),
+                bytes as usize,
+            ))
+        } else {
+            None
+        };
+        writeln!(
+            out,
+            "{}",
+            info.as_deref()
+                .unwrap_or("Kerne, Cache und NUMA nicht verfügbar")
+        )
+        .unwrap();
+        let mut m = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        if GlobalMemoryStatusEx(&mut m).is_ok() {
+            writeln!(
+                out,
+                "RAM beim Start: {} MiB gesamt · {} MiB verfügbar",
+                m.ullTotalPhys >> 20,
+                m.ullAvailPhys >> 20
+            )
+            .unwrap();
+        } else {
+            out.push_str("RAM –\n");
+        }
+    }
 }
