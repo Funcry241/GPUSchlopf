@@ -9,7 +9,9 @@ Vor dem Wechsel alle Modellprozesse regulär beenden. [Kühlpause, Zusatzzeit un
 ## Dauerbetrieb ab r17
 
 Die Bilanz braucht keine Reservierungsdatei. Das Abmelden reiner Leser
-verwirft keine gültige Messung mehr. Die Altersgrenze bleibt bei 250 ms.
+verwirft keine gültige Messung mehr. Das gilt auch für eine reine Platzanfrage
+ohne Versuch einer Prozessanmeldung. Die logische Vormerkung verschwindet
+sofort aus dem Lagebild. Die Altersgrenze bleibt bei 250 ms.
 Windows prüft vor jedem Schritt den bei der Anmeldung gesicherten Prozessgriff.
 Das Ende aller Kinder bleibt Voraussetzung für eine Freigabe.
 Speicher- und Platzbuch werden in 64-KiB-Blöcken eingelesen, das Zeitbuch
