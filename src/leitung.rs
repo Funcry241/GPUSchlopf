@@ -40,6 +40,24 @@ pub fn kennung(digest: &str) -> Option<u64> {
         .filter(|n| *n != 0)
 }
 
+/// Windows meldet ERROR_PIPE_BUSY, solange der Dienst zwischen zwei
+/// Verbindungen noch keine neue Instanz bereitgestellt hat.
+const BESETZT: i32 = 231;
+
+/// Wiederholt nur bei besetzter Pipe, höchstens 200 ms und damit weit unter `FRIST`.
+fn oeffnen<T>(mut versuch: impl FnMut() -> std::io::Result<T>) -> Option<T> {
+    for _ in 0..20 {
+        match versuch() {
+            Ok(t) => return Some(t),
+            Err(e) if e.raw_os_error() == Some(BESETZT) => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
 fn ms(d: Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
@@ -82,11 +100,9 @@ impl Platz {
         {
             return Err(Absage::Fehlt);
         }
-        let leitung = File::options()
-            .read(true)
-            .write(true)
-            .open(format!(r"\\.\pipe\{adresse}"))
-            .map_err(|_| Absage::Fehlt)?;
+        let pfad = format!(r"\\.\pipe\{adresse}");
+        let leitung =
+            oeffnen(|| File::options().read(true).write(true).open(&pfad)).ok_or(Absage::Fehlt)?;
         Self::ueber(leitung, groessen)
     }
 
@@ -197,4 +213,28 @@ fn gleiche_datei_gleiche_nummer() {
     assert_eq!(kennung(d), Some(0x3a40_c32f_1450_b838));
     assert_eq!(kennung(&format!("sha256:{d}")), kennung(d));
     assert_eq!(kennung("depotschlopf-analyse:a"), None);
+}
+
+#[cfg(test)]
+#[test]
+fn besetzte_leitung_kurz_wiederholen() {
+    let besetzt = || std::io::Error::from_raw_os_error(BESETZT);
+    let mut n = 0;
+    let ok = oeffnen(|| {
+        n += 1;
+        if n < 3 {
+            Err(besetzt())
+        } else {
+            Ok(n)
+        }
+    });
+    assert_eq!(ok, Some(3));
+    // Dauerhaft besetzt oder ein anderer Fehler: kein Dienst.
+    assert_eq!(oeffnen::<()>(|| Err(besetzt())), None);
+    let mut n = 0;
+    let fehlt = oeffnen::<()>(|| {
+        n += 1;
+        Err(std::io::ErrorKind::NotFound.into())
+    });
+    assert_eq!((fehlt, n), (None, 1));
 }

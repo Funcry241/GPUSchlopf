@@ -14,12 +14,8 @@ request(Job) wählt mit bus=0 automatisch oder respektiert eine feste PCI-Kennun
 ## r8 · Schlafzeiten
 duration_ms reserviert 1 bis 180000 ms. Status 3 bedeutet Pause. Antwortwort 4 enthält bei Zusage die exklusive Endzeit in Unix-Millisekunden. Vor diesem Zeitpunkt muss das Projekt selbst anhalten. Nach warm() setzt resume(ms) nur bei freiem Budget fort. Der Dienst unterbricht keine fremden Prozesse. reserve() ist die Kurzform für 1000 ms. Dasselbe Modell erhält auf beiden Karten zusammen 180 s Grundbudget je gleitenden 600 s, mit der unten beschriebenen Ausnahme. warm() schließt das Fenster zur gemessenen Zeit, mindestens 1 ms. Eine Verkürzung darf gemeinsam mit der nächsten Buchung geschrieben werden. Bei Dienstabbruch davor bleibt das volle Fenster gebucht. Zeitfenster desselben Modells überlappen nicht. Das lokale Zeitbuch wird vor Zusage ergänzt. Die absolute Endzeit dient dem Client zur Orientierung. Für eigene Haltepunkte zusätzlich eine monotone Uhr verwenden. Inaktive Modelle werden nie selbständig geweckt.
 
-## r9 · Erste Projektanbindung
-Das Beispiel papier ruft aus dem DepotSchlopf-Stammordner ausschließlich depot_berater lokale-ki status und lokale-ki sparsam auf. Es setzt einen laufenden eigenen lokalen Ollama auf Port 11435 voraus. Nur verwenden, wenn der Modellprozess bereits nachweislich an genau diese Karte gebunden ist. Die PCI-Angabe steuert Ollama nicht. VRAM-Bedarf und verbleibendes Prozessbudget sind in MiB anzugeben. Das Budget der Konsole wäre hierfür ungeeignet.
-
-    PFAD\papier.exe PFAD\depot_berater.exe MODELL PCI BEDARF SPIELRAUM < papier.txt
-
-Die Belege gehen direkt an den Berater. Keine automatische Wiederholung und kein Handelsaufruf. 100 Sekunden für die Analyse einschließlich Aufbau, deshalb maximal ein solcher voller Block je zehn Minuten. Die Vormerkung bleibt bis zur bestätigten Entladung bestehen. Status und Analyse müssen aus demselben lokalen DepotSchlopf-Bestand kommen. Bei fehlendem Dienst startet das Beispiel keine GPU-Arbeit. Bestehende Projekte bleiben eigenständig lauffähig. Mit einer Testgegenstelle geprüft, keine echte Modelllaufzeit zugesichert.
+## r9 · Erste Projektanbindung (ab r14 entfernt)
+Das Beispiel papier ist entfernt. Es bildete die Modellnummer aus dem Namen und teilte das Zeitbudget deshalb nicht mit Protokoll 4. DepotSchlopf nutzt Protokoll 4. Externe Zusagen, die papier früher hinterlassen hat, bleiben wie unten beschrieben gesperrt.
 
 ## r10 · Messung, Stapel und Kartenwahl
 batch(job, anzahl) gibt einem Projekt eine gemeinsame Zusage für einen Stapel. Speicher und Zeit gelten für den gesamten Stapel. Das Projekt führt ihn selbst aus. Antwortwort 5 bestätigt die Anzahl. ram_ready(modell, MiB) meldet die Bereitschaft im Hauptspeicher bis zur Abmeldung mit 0 oder zum Verbindungsende. ram_mib(modell) liefert die größte Meldung. Keine automatische RAM-Belegung, keine Weitergabe von Speicheradressen, kein Vorausladen.
@@ -32,7 +28,7 @@ Die lokale Probe unterscheidet den Lesezugriff auf vorhandene Daten von einer ne
 
 Für request und batch muss die Bibliothek im belegenden Prozess laufen. Seine Dateisperre bleibt bei Verbindungsverlust bis zum Prozessende bestehen. Erst nach Sperrende und vor einer neuen Sensormessung räumt der Dienst diese Zusagen auf. Die frühere freie Speichermenge ist kein Freigabekriterium mehr. Als belegt bestätigter Speicher wird auch nach dem Neustart nicht erneut vom aktuellen Treiberwert abgezogen. Auslagerung durch Windows muss mit dem Budget des tatsächlich rechnenden Prozesses geprüft werden.
 
-Bei einem separaten Modellprozess immer external verwenden. Im Papieradapter gilt ausschließlich der erfolgreiche Abschluss des Beraters mit anschließender bestätigter Entladung. Bricht er ab, bleibt die unklare externe Zusage auch nach einem Neustart gesperrt. Es gibt noch keine automatische Wiederanmeldung oder Entsperrung externer Prozesse. Keinen weiteren Adapterlauf als Nachweis der Freigabe verwenden. GPUSchlopf delegiert die Pflege seiner eigenen Modelle nicht an DepotSchlopf.
+Bei einem separaten Modellprozess immer external verwenden, besser Protokoll 4. Bricht ein externer Lauf ab, bleibt die unklare externe Zusage auch nach einem Neustart gesperrt. Es gibt noch keine automatische Wiederanmeldung oder Entsperrung externer Prozesse. Keinen weiteren Adapterlauf als Nachweis der Freigabe verwenden. GPUSchlopf delegiert die Pflege seiner eigenen Modelle nicht an DepotSchlopf.
 
 Intern gilt die monotone Prozesszeit. Beim Start setzt der Dienst am letzten gebuchten Beginn oder späteren Nachtrag an. Die Pause während eines Neustarts gibt kein Zeitguthaben. Verspätete Endmeldungen verlängern die Buchung. Jede offene Zusage sperrt das Modell für andere Clients, auch nach Ablauf der Frist. Der Dienst schreibt vor der Antwort vollständige Datensätze direkt in zwei offene Dateien. Es gibt keinen Schreibpuffer im Programm. Der Betriebssystemcache bleibt aktiv. Das schützt beim Abbruch einzelner Prozesse. Gegen Stromausfall oder Betriebssystemabsturz besteht keine Haltbarkeitsgarantie. Unvollständige letzte Datensätze werden beim Start verworfen. Der Dienst verdichtet das Speicherbuch beim Neustart und synchronisiert es vor dem Austausch. Die Zeitdatei wächst mit jeder Buchung. Zeitkritische Projekte sollen zusammengehörige Kurzaufträge in einem Stapel anmelden.
 
@@ -50,10 +46,10 @@ Vier Aufrufe in src/leitung.rs, nur std, ohne unsafe und ohne neue Abhängigkeit
 |---|---|---|
 | anfragen | 10, PCI oder 0, bis zu drei Größen in MiB nach Vorliebe | PCI, MiB, Index der Größe, Gerätekennung in zwei Worten |
 | besitzer | 11, PID des Modellprozesses | Startzeit des Prozesses |
-| rechnen | 12, Modellnummer, Wunsch in ms, Mindestzeit in ms | gewährte ms, Ende |
+| rechnen | 12, Modellnummer, Wunsch in ms, Mindestzeit in ms | gewährte ms, Ende in interner Dienstzeit (keine Unix-Zeit, nur zur Fehlersuche) |
 | fertig | 13 | berechnete ms |
 
-Status 1 falsche Reihenfolge, 2 belegt, 3 Pause mit Wartezeit in ms, 4 Karte räumen (Vorrang oder Kühlpause). Rahmen 14 meldet intern das Prozessende.
+Status 1 falsche Reihenfolge, 2 belegt, 3 Pause mit Wartezeit in ms, 4 Karte räumen (Vorrang oder Kühlpause). Rahmen 14 meldet intern das Prozessende. Status 2 bei anfragen heißt auch: Gerade passt keine Karte, etwa weil der Treiber keine Gerätekennung oder keinen Speicherwert liefert oder die Größe die Karte übersteigt. Ein Projekt fragt deshalb erst beim nächsten regulären Anlass erneut und nicht in einer Schleife.
 
 - Speicher gilt je Lauf, Rechenzeit je Schritt. Laden, Prüfen und Pausen zwischen den Schritten verbrauchen keine Rechenzeit, sofern sie außerhalb von rechnen und fertig liegen.
 - Vor jedem Schritt bucht der Dienst die volle gewährte Zeit. fertig ersetzt sie durch die gemessene Dauer. Für Zusatzzeit siehe r13. Der Dienst kürzt den Wunsch auf die Restzeit und lehnt unterhalb der Mindestzeit mit genauer Wartezeit ab.
@@ -77,3 +73,16 @@ Nach der Versionsaushandlung akzeptiert der Dienst nur die Aufrufe der jeweilige
 Jeder bestätigte Zustandswechsel eines Modellprozesses steht in einem vollständigen 64-Byte-Eintrag im offenen Platzbuch. Bei Neustart übernimmt der Dienst den letzten vollständigen Stand je Platz, verwirft einen unvollständigen letzten Schreibvorgang und verkürzt das Buch auf die noch offenen Einträge. Wie beim Speicherbuch bleibt der Betriebssystemcache aktiv. Das schützt gegen den Abbruch des Prozesses. Ein Stromausfall ist nicht abgedeckt. Bei der Wiederaufnahme offener Zeitfenster wird eine korrekte Systemuhr vorausgesetzt.
 
 Die erste verkürzte Zeitbuchung verändert das Format des Zeitbuchs. Vor einer Rückkehr zu r11 oder älter alle Modellprozesse beenden und den Datenbestand getrennt sichern. Frühere Versionen können die verkürzte Buchung nicht lesen und kennen die neuen Plätze nicht.
+
+## r14 · Start durch ein Projekt
+
+Ein Projekt darf `gpuschlopf.exe --dienst` selbst starten, ohne Konsolenfenster und außerhalb seiner eigenen Prozessgruppe, damit der Dienst das Projekt überlebt. Bereit ist der Dienst, sobald `anfragen` eine andere Antwort als „fehlt“ gibt. Fehlermeldungen gehen auf stderr. Der Rückgabewert sagt, ob ein neuer Start hilft:
+
+| Wert | Bedeutung | Neuer Start |
+|---|---|---|
+| 1 | Betrieb abgebrochen, etwa durch einen Schreibfehler | ja, mit wachsender Pause |
+| 2 | keine nutzbare NVIDIA-Karte oder kein Treiber | nein, erst nach Treiber- oder Hardwarewechsel |
+| 3 | läuft bereits | nicht nötig |
+| 4 | Start gescheitert: Datenbestand, Rechte oder Pipe | nein, stderr anzeigen und klären lassen |
+
+Ein Abbruch durch panic hat einen anderen Rückgabewert und gilt wie 1. Ein einzelner Client kann den Dienst nicht mehr anhalten. Rahmen mit falschen Werten oder ohne Sperrdatei werden abgelehnt. Nur Fehler beim Schreiben der Bücher halten ihn an.

@@ -44,12 +44,19 @@ pub(super) fn acquire(dir: &Path, id: u64) -> io::Result<File> {
     f.try_lock().map_err(io::Error::other)?;
     Ok(f)
 }
-fn locked(dir: &Path, id: u64) -> io::Result<bool> {
-    let f = File::options().write(true).open(guard(dir, id))?;
+/// Hält ein lebender Client seine Sperrdatei? Fehlt sie, hält sie niemand.
+/// `None`, wenn das Betriebssystem keine klare Antwort gibt. Kein Fehler
+/// eines einzelnen Clients darf den Dienst anhalten.
+fn locked(dir: &Path, id: u64) -> Option<bool> {
+    let f = match File::options().write(true).open(guard(dir, id)) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Some(false),
+        Err(_) => return None,
+    };
     match f.try_lock() {
-        Ok(()) => Ok(false),
-        Err(fs::TryLockError::WouldBlock) => Ok(true),
-        Err(fs::TryLockError::Error(e)) => Err(e),
+        Ok(()) => Some(false),
+        Err(fs::TryLockError::WouldBlock) => Some(true),
+        Err(fs::TryLockError::Error(_)) => None,
     }
 }
 impl Ledger {
@@ -198,7 +205,8 @@ impl Ledger {
         self.platz_abgleichen(self.tick())?;
         let mut done = Vec::new();
         for (&id, l) in &self.items {
-            if l.state == State::Orphan && !l.external && !locked(&self.dir, id)? {
+            // Im Zweifel bleibt die Zusage gesperrt.
+            if l.state == State::Orphan && !l.external && locked(&self.dir, id) == Some(false) {
                 done.push(id)
             }
         }
@@ -284,7 +292,7 @@ impl Ledger {
                 || f[6] > 1
                 || size > headroom
                 || self.items.contains_key(&id)
-                || (!self.verified.contains(&id) && !locked(&self.dir, id)?)
+                || (!self.verified.contains(&id) && locked(&self.dir, id) != Some(true))
             {
                 return Ok(denied);
             }
@@ -600,5 +608,128 @@ fn journal_neustart_ohne_wiederbelebung() -> io::Result<()> {
     assert_eq!(book.journal.metadata()?.len(), 64);
     drop(book);
     drop(guard);
+    fs::remove_dir_all(dir)
+}
+/// Kein einzelner Rahmen eines Clients darf den Dienst anhalten. Nur Schreibfehler
+/// der Bücher sind ein Grund dafür. Clients ohne Sperrdatei werden abgelehnt.
+#[test]
+fn fehlerhafte_rahmen_halten_den_dienst_nicht_an() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("rahmen-{}-{}", std::process::id(), now()));
+    fs::create_dir(&dir)?;
+    // Nur die Clients 1 und 2 haben eine Sperrdatei, 3 und 4 nicht.
+    let guards = [acquire(&dir, 1)?, acquire(&dir, 2)?];
+    let mut book = Ledger::open(&dir)?;
+    let mut modell = std::process::Command::new(if cfg!(windows) { "findstr" } else { "cat" })
+        .args(cfg!(windows).then_some("x"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()?;
+    let cards = [
+        Card {
+            bus: 1,
+            free: 7000,
+            total: 8192,
+            display: true,
+            temp: Some(50),
+            uuid: 3,
+            ..Default::default()
+        },
+        Card {
+            bus: 2,
+            free: 24000,
+            total: 24576,
+            temp: None,
+            ..Default::default()
+        },
+    ];
+    let werte = [
+        0,
+        1,
+        2,
+        7,
+        100,
+        1000,
+        20480,
+        65535,
+        65536,
+        180_000,
+        180_001,
+        1 << 63,
+        u64::MAX,
+    ];
+    let mut zufall = 0x2545_f491_4f6c_dd1du64;
+    let mut wahl = |n: usize| {
+        zufall ^= zufall << 13;
+        zufall ^= zufall >> 7;
+        zufall ^= zufall << 17;
+        (zufall % n as u64) as usize
+    };
+    for t in 0..20_000u64 {
+        // Clients 1 bis 4 sprechen Protokoll 3, 5 bis 8 Protokoll 4, wie in erlaubt().
+        let id = 1 + wahl(8) as u64;
+        let op = if id <= 4 {
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9][wahl(10)]
+        } else {
+            [0, 10, 11, 12, 13][wahl(5)]
+        };
+        let mut f = [op, 0, 0, 0, 0, 0, 0, 0];
+        for w in &mut f[1..] {
+            *w = werte[wahl(werte.len())];
+        }
+        if wahl(2) == 0 {
+            f[1] = 1 + wahl(2) as u64;
+        }
+        if op == 2 && wahl(2) == 0 {
+            // Häufiger gültige Zusagen, damit auch Belegen, Warmhalten und Fortsetzen laufen.
+            f[2..8].copy_from_slice(&[
+                100 + wahl(900) as u64,
+                1 + wahl(3) as u64,
+                u64::MAX,
+                1 + wahl(500) as u64,
+                0,
+                0,
+            ]);
+        }
+        if op == 11 {
+            // Nur der eigene Modellprozess oder ungültige Kennungen, nie ein fremder Prozess.
+            f[1] = [modell.id() as u64, 0, u64::MAX][wahl(3)];
+        }
+        book.handle(id, f, &cards, t * 50)
+            .map_err(|e| io::Error::other(format!("Rahmen {f:?} von {id}: {e}")))?;
+        if t % 97 == 0 {
+            book.reap()?;
+        }
+    }
+    modell.kill()?;
+    modell.wait()?;
+    book.reap()?;
+    drop(book);
+    drop(guards);
+    fs::remove_dir_all(dir)
+}
+/// Fehlt die Sperrdatei einer verwaisten Zusage, startet der Dienst trotzdem.
+#[test]
+fn verwaiste_zusage_ohne_sperrdatei() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("ohne-{}-{}", std::process::id(), now()));
+    fs::create_dir(&dir)?;
+    let g = acquire(&dir, 1)?;
+    let mut book = Ledger::open(&dir)?;
+    let cards = [Card {
+        bus: 1,
+        free: 7000,
+        total: 8192,
+        ..Default::default()
+    }];
+    assert_eq!(
+        book.handle(1, [2, 1, 1000, 5, 2000, 100, 0, 0], &cards, 1)?[0],
+        0
+    );
+    drop(book);
+    drop(g);
+    fs::remove_file(guard(&dir, 1))?;
+    let mut book = Ledger::open(&dir)?;
+    book.reap()?;
+    assert_eq!(book.pending(1), 0);
+    drop(book);
     fs::remove_dir_all(dir)
 }
