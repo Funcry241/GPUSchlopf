@@ -9,6 +9,8 @@ fn stunde(takt: u64) -> ([u64; 2], u64) {
     cards[1].temp = Some(60);
     let mut rechenzeit = [0; 2];
     let mut laden = 0;
+    let mut fertig = [0; 2];
+    let mut erstes = None;
     let mut besitz: Option<(u64, Child, u64, bool)> = None;
     let mut naechste = [0, 300];
     for s in 0..3600 {
@@ -16,6 +18,10 @@ fn stunde(takt: u64) -> ([u64; 2], u64) {
         if let Some((id, k, bis, lief)) = besitz.take() {
             if bis == s {
                 if lief {
+                    fertig[(id - 1) as usize] += 1;
+                    if id == 2 {
+                        erstes.get_or_insert(s);
+                    }
                     assert_eq!(ruf(&mut b, id, t, &[13])[1], 20_000);
                 }
                 let r = b
@@ -28,7 +34,18 @@ fn stunde(takt: u64) -> ([u64; 2], u64) {
                     assert!(matches!(r[0], 3 | 4));
                     ruf(&mut b, id, t, &[0]);
                     ende(k);
-                    ruf(&mut b, id, t, &[14]);
+                    // Auch r13 muss auf den tatsächlichen Leerbeleg warten.
+                    let start = std::time::Instant::now();
+                    while b.pending(1) != 0 {
+                        ruf(&mut b, id, t, &[14]);
+                        if b.pending(1) != 0 {
+                            assert!(
+                                start.elapsed() < std::time::Duration::from_secs(5),
+                                "Gruppe noch belegt"
+                            );
+                            std::thread::sleep(std::time::Duration::from_millis(1));
+                        }
+                    }
                     naechste[(id - 1) as usize] =
                         s + if r[0] == 3 { r[1].div_ceil(1000) } else { 0 };
                 }
@@ -43,7 +60,25 @@ fn stunde(takt: u64) -> ([u64; 2], u64) {
                 continue;
             }
             let r = b
-                .handle(id, [10, 1, 20480, 0, 0, id, id, 0], &cards, t)
+                .handle(
+                    id,
+                    [
+                        10,
+                        1,
+                        20480,
+                        0,
+                        0,
+                        id,
+                        id,
+                        if id == 2 && takt >= 60 {
+                            takt * 1000
+                        } else {
+                            0
+                        },
+                    ],
+                    &cards,
+                    t,
+                )
                 .unwrap();
             if r[0] == 0 {
                 assert!(besitz.is_none());
@@ -75,12 +110,16 @@ fn stunde(takt: u64) -> ([u64; 2], u64) {
         rechenzeit[1],
         3600 - rechenzeit.iter().sum::<u64>() - laden
     );
+    println!("Takt {takt} s, abgeschlossene Pakete {fertig:?}, erstes B {erstes:?}");
+    if env!("CARGO_PKG_VERSION_MINOR") != "13" {
+        assert!(erstes.is_some_and(|s| s <= 650));
+    }
     (rechenzeit, laden)
 }
 
 #[test]
 fn stundenvergleich() {
-    for takt in [1, 25, 60] {
+    for takt in [1, 25, 60, 300] {
         let (zeit, laden) = stunde(takt);
         assert!(zeit[0] + zeit[1] + laden <= 3600);
         if env!("CARGO_PKG_VERSION_MINOR") == "13" {

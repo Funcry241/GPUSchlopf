@@ -90,6 +90,12 @@ Bei der Registrierung hinterlegt der Dienst je Besitzer die Windows-Startkennung
 
 Protokoll 3, Aufruf 15 mit PCI in Wort 1 liest die Bilanz seit Dienststart. Antwortworte 0 bis 7 enthalten Status, PCI, erfolgreiche Rechenzusagen, Wechsel zwischen Modellkennungen, Zahl gültiger Lastwerte, Summe dieser Prozentwerte, zugesagte Zusatzzeit in ms und ein reserviertes Wort. Die Zähler werden nur bei vorhandenen Sensorergebnissen oder Zusagen aktualisiert. Kein zusätzlicher Treiberaufruf. Wechsel zählen Modellkennungen aufeinanderfolgender Zusagen. Tatsächliche Ladevorgänge, Inferenzdauer und über die Zeit gemittelte Auslastung sind damit nicht belegt.
 
+### Angekündigter Wiederholungsversuch
+
+Platz::anfragen_mit_takt nimmt zusätzlich die Zeit bis zur nächsten eigenen Anfrage entgegen. Bei Modell- und Projektkennung ungleich null kann Wort 7 von Aufruf 10 dafür 1 bis 300000 ms enthalten. Null behält die normale Gültigkeit. Ein abgelehnter Wunsch mit Termin wirkt frühestens 20 s vor dem nächsten Versuch und verfällt 5 s danach. Vorher darf ein anderes Projekt die Karte nutzen. Weder Timer noch selbständige Wiederholung. Bei einem noch laufenden langen Paket oder verzögertem Entladen kann der Termin verpasst werden. Die Stundensimulation misst fertige 20-s-Pakete, keine inhaltlich geprüften Depot-Belege.
+
+Auf geöffneter Leitung ergibt eine unterbrochene Begrüßung Verloren und eine falsche Version Ungueltig. Der gewählte Index muss im Angebot liegen, die bestätigte Größe zum Index passen und die Gerätekennung vorhanden sein. Pause enthält die Dauer. Die Umsetzung einer Wiederanfrage und die Auswertung einer vollständigen Modellantwort bleiben beim Projekt.
+
 ## r15 · Start durch ein Projekt
 
 Ein Projekt darf `gpuschlopf.exe --dienst` selbst starten, ohne Konsolenfenster und außerhalb seiner eigenen Prozessgruppe, damit der Dienst das Projekt überlebt. Bereit ist der Dienst, sobald `anfragen` eine andere Antwort als „fehlt“ gibt. Fehlermeldungen gehen auf stderr. Der Rückgabewert sagt, ob ein neuer Start hilft:

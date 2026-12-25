@@ -191,7 +191,11 @@ mod win {
                 let count = data[0] >> 32;
                 for &pid in data.iter().skip(1).take(count) {
                     if let Some(p) = prozess(pid as u32, false)? {
-                        if self.enthaelt(&p)? {
+                        // SAFETY: Nur auf den eigenen gültigen Prozessgriff prüfen.
+                        if self.enthaelt(&p)?
+                            && unsafe { WaitForSingleObject(HANDLE(p.as_raw_handle()), 0) }
+                                != WAIT_OBJECT_0
+                        {
                             return Ok(Some(p));
                         }
                     }
@@ -201,9 +205,20 @@ mod win {
         }
         pub fn warten(&self) {
             // Ein Mitglied genügt. Nach dessen Ende können neue Enkel existieren.
-            // Es gibt weder einen Abfragetakt noch eine Frist zur Freigabe.
+            // Beim Übergang kann die PID-Liste schon leer sein, obwohl der
+            // aktive Zähler noch nachläuft. Begrenztes Nachprüfen nur dann.
+            let mut verzoegerung = 1;
             while !self.leer() {
-                let Ok(Some(p)) = self.mitglied() else { return };
+                let p = match self.mitglied() {
+                    Ok(Some(p)) => p,
+                    Ok(None) if verzoegerung <= 512 => {
+                        std::thread::sleep(std::time::Duration::from_millis(verzoegerung));
+                        verzoegerung *= 2;
+                        continue;
+                    }
+                    _ => return,
+                };
+                verzoegerung = 1;
                 // SAFETY: Nur auf einen nachgewiesenen, lebenden Prozessgriff warten.
                 if unsafe { WaitForSingleObject(HANDLE(p.as_raw_handle()), INFINITE) }
                     != WAIT_OBJECT_0
