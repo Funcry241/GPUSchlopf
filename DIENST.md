@@ -150,3 +150,10 @@ nach drei Sekunden oder falscher Folge wird die Verbindung unbrauchbar.
 Unklare Anfragen werden nie automatisch wiederholt. Bei unklarer Zusage bleibt
 die Prozesssperre wie bisher erhalten. Die Freigabe erfordert weiter die bestätigte
 Buchung. Die alte Leitung für getrennte Modellprozesse bleibt unverändert.
+
+Das Zeitbuch reserviert in r18 bei Bedarf 16 KiB durch einen Nullblock.
+Jede Buchung wird weiterhin separat und vor der Antwort geschrieben.
+Ein unvollständiges Ende ohne Zeilenumbruch wird wie in r17 verworfen.
+Das gilt auch für den Nullrest nach einem Prozessabbruch. Beim regulären
+Schließen wird der ungenutzte Rest gekürzt. Diese Zusage bezieht sich auf
+Dienstabbrüche. Sie garantiert keine Speicherung bei Stromausfall.
