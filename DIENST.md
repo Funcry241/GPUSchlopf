@@ -38,6 +38,10 @@ Intern gilt die monotone Prozesszeit. Beim Start setzt der Dienst am letzten geb
 
 Antwortwort 7 einer Neuzusage misst den Aufwand für die beiden gesicherten Schreibvorgänge in Nanosekunden. Die Probe ermittelt die Restzeit für jeden einzelnen Aufruf vor der Perzentilbildung. Zusätzlich misst der Release-Test warme_zusage mit simuliertem Speicher die Reaktivierung eines bereits belegten Modells einschließlich Zeitbuch. Die daraus abgeleiteten Stapelgrößen bei Neuzusagen sind rechnerische Richtwerte und keine Messung der Modellleistung.
 
+## r11 · Direkte Buchung
+
+Der lesende Pipe-Thread bearbeitet Anfragen unter einer einzigen exklusiven Sperre. Nur für eine neue Sensormessung geht die Anfrage an den NVML-Thread. Während der Treiber arbeitet, ist das Buch zugänglich. Kein Thread hält die Sperre während einer Pipe-Übertragung. Warm und resume ändern keine Felder des Lagebilds. Für sie entfällt die erneute Veröffentlichung. Protokoll 3 und die Absturzregeln bleiben erhalten.
+
 ## Protokoll 4 · getrennter Modellprozess (DepotSchlopf mit Ollama)
 
 Vier Aufrufe in src/leitung.rs, nur std, ohne unsafe und ohne neue Abhängigkeit. Die Datei wird wortgleich in das Projekt kopiert. Protokoll 3 bleibt unverändert.

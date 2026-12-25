@@ -24,6 +24,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked --all-targets
+      - run: call tools\latenz.cmd
       - run: cargo test --release --locked --test dienst warme_zusage -- --nocapture
       - run: cargo test --release --locked --test leitung -- --ignored --nocapture
       - name: Zwei simulierte GPUs · keine Veröffentlichung
