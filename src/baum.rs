@@ -95,7 +95,7 @@ mod win {
                 }
                 job
             };
-            job.kinder_pruefen(pid)?;
+            job.kinder_pruefen(pid, start)?;
             // SAFETY: Der Modellserver hält nur JOB_OBJECT_QUERY über einen Dienstneustart.
             // Windows schließt diesen nicht vererbbaren Griff beim Serverende.
             let mut query = HANDLE::default();
@@ -118,7 +118,9 @@ mod win {
         }
         // Vor der Zuordnung gestartete Kinder erben den Job nicht rückwirkend.
         // Kein Rechnen erlauben, falls ein lebendes Kind außerhalb liegt.
-        fn kinder_pruefen(&self, pid: u32) -> io::Result<()> {
+        // Windows vergibt PIDs neu: Ein Prozess, der vor dem Server entstand,
+        // trägt nur die alte Eltern-PID eines beendeten Prozesses und ist kein Kind.
+        fn kinder_pruefen(&self, pid: u32, seit: u64) -> io::Result<()> {
             let mut entry = PROCESSENTRY32W {
                 dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
                 ..Default::default()
@@ -131,7 +133,13 @@ mod win {
                 loop {
                     if entry.th32ParentProcessID == pid {
                         if let Some(child) = prozess(entry.th32ProcessID, false)? {
-                            if !self.enthaelt(&child)? {
+                            // Ohne lesbare Startzeit gilt er vorsichtig als Kind.
+                            let jung = match crate::prozess::start(entry.th32ProcessID) {
+                                Ok(Some(t)) => t >= seit,
+                                Ok(None) => false,
+                                Err(_) => true,
+                            };
+                            if jung && !self.enthaelt(&child)? {
                                 return Err(io::Error::other("Kind außerhalb des Jobs"));
                             }
                         }
