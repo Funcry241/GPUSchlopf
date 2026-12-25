@@ -60,6 +60,29 @@ fn locked(dir: &Path, id: u64) -> Option<bool> {
         Err(fs::TryLockError::Error(_)) => None,
     }
 }
+// Nur vollständige Datensätze wurden quittiert. Speicherbedarf unabhängig
+// von der Dateilänge, auch bei vielen kleinen Aufträgen.
+fn buch_lesen(path: &Path, mut lesen: impl FnMut(Frame) -> io::Result<()>) -> io::Result<()> {
+    let mut f = File::open(path)?;
+    let mut bytes = vec![0u8; 65536];
+    let mut rest = 0;
+    loop {
+        let n = f.read(&mut bytes[rest..])?;
+        if n == 0 {
+            return Ok(());
+        }
+        let total = rest + n;
+        for row in bytes[..total].as_chunks::<64>().0 {
+            lesen(std::array::from_fn(|i| {
+                u64::from_le_bytes(row[i * 8..i * 8 + 8].try_into().unwrap())
+            }))?;
+        }
+        rest = total % 64;
+        if rest > 0 {
+            bytes.copy_within(total - rest..total, 0);
+        }
+    }
+}
 impl Ledger {
     pub fn open(dir: &Path) -> io::Result<Self> {
         let mut items = HashMap::new();
@@ -95,35 +118,33 @@ impl Ledger {
         }
         let path = dir.join("speicherbuch");
         if path.try_exists()? {
-            let bytes = fs::read(&path)?;
-            // Einziger Schreiber. Nur vollständige Datensätze konnten quittiert werden.
-            for row in bytes.as_chunks::<64>().0 {
-                let [id, bus, size, baseline, model, external, allocated, tag] =
-                    std::array::from_fn(|i| {
-                        u64::from_le_bytes(row[i * 8..i * 8 + 8].try_into().unwrap())
-                    });
-                if tag != 0x47505503 || allocated > 1 || external > 1 {
-                    return Err(io::Error::other("Speicherbuch beschädigt"));
-                }
-                if size == 0 {
-                    items.remove(&id);
-                } else {
-                    items.insert(
-                        id,
-                        Lease {
-                            bus,
-                            size,
-                            baseline,
-                            model,
-                            external: external == 1,
-                            allocated: allocated == 1,
-                            state: State::Orphan,
-                            until: 0,
-                            count: 1,
-                        },
-                    );
-                }
-            }
+            buch_lesen(
+                &path,
+                |[id, bus, size, baseline, model, external, allocated, tag]| {
+                    if tag != 0x47505503 || allocated > 1 || external > 1 {
+                        return Err(io::Error::other("Speicherbuch beschädigt"));
+                    }
+                    if size == 0 {
+                        items.remove(&id);
+                    } else {
+                        items.insert(
+                            id,
+                            Lease {
+                                bus,
+                                size,
+                                baseline,
+                                model,
+                                external: external == 1,
+                                allocated: allocated == 1,
+                                state: State::Orphan,
+                                until: 0,
+                                count: 1,
+                            },
+                        );
+                    }
+                    Ok(())
+                },
+            )?;
         }
         // Beim Start auf offene Zusagen verkürzen. Alte Dateien erst nach
         // vollständiger Übernahme entfernen. Ein zweiter Start ist idempotent.
@@ -791,4 +812,23 @@ fn diagnose_ohne_treiber_und_ohne_geaenderte_absage() -> io::Result<()> {
     assert_eq!(b.pending(1), 1024);
     drop(b);
     fs::remove_dir_all(dir)
+}
+
+#[test]
+fn blockgrenze_und_unvollstaendiger_schluss() -> io::Result<()> {
+    let path = std::env::temp_dir().join(format!("block-{}-{}", std::process::id(), now()));
+    let mut f = File::create(&path)?;
+    for i in 0..2050 {
+        Ledger::append(&mut f, [i; 8])?;
+    }
+    f.write_all(&[1; 63])?;
+    drop(f);
+    let mut n = 0;
+    buch_lesen(&path, |r| {
+        assert_eq!(r, [n; 8]);
+        n += 1;
+        Ok(())
+    })?;
+    assert_eq!(n, 2050);
+    fs::remove_file(path)
 }

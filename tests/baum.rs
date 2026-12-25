@@ -84,6 +84,13 @@ fn kind_haelt_platz_und_vorhandenes_kind_verhindert_zusage() {
         }
         server.kill().unwrap();
         server.wait().unwrap();
+        if !vorher {
+            p.fertig().unwrap();
+            assert_eq!(
+                p.rechnen(8, Duration::from_secs(10), Duration::from_secs(1)),
+                Err(Absage::Ungueltig)
+            );
+        }
         drop(p);
         if !vorher {
             thread::sleep(Duration::from_millis(300));

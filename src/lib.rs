@@ -101,6 +101,13 @@ pub struct Client {
 }
 impl Client {
     pub fn connect(dir: &Path) -> io::Result<Self> {
+        Self::verbinden(dir, false)
+    }
+    /// Für die Bilanz und das Lagebild. Keine Sperrdatei und keine Zusagen.
+    pub fn beobachten(dir: &Path) -> io::Result<Self> {
+        Self::verbinden(dir, true)
+    }
+    fn verbinden(dir: &Path, lesen: bool) -> io::Result<Self> {
         let name = fs::read_to_string(dir.join("adresse"))?;
         let mut stream = Stream::connect(name.to_ns_name::<GenericNamespaced>()?)?;
         write(&mut stream, [0, VERSION, 0, 0, 0, 0, 0, 0])?;
@@ -117,7 +124,11 @@ impl Client {
         Ok(Self {
             stream,
             map,
-            guard: Some(ledger::acquire(dir, reply[3])?),
+            guard: if lesen {
+                None
+            } else {
+                Some(ledger::acquire(dir, reply[3])?)
+            },
             path: dir.join(format!("client-{}", reply[3])),
             active: false,
         })
@@ -138,6 +149,9 @@ impl Client {
         None
     }
     fn call(&mut self, frame: Frame) -> io::Result<Frame> {
+        if self.guard.is_none() && !lesend(frame[0]) {
+            return Err(io::Error::other("Nur lesende Verbindung"));
+        }
         let before = self.active;
         if frame[0] == 2 {
             self.active = true
@@ -168,6 +182,9 @@ impl Client {
 }
 impl Drop for Client {
     fn drop(&mut self) {
+        if self.guard.is_none() {
+            return;
+        }
         if self.active {
             std::mem::forget(self.guard.take());
         } else {
@@ -246,13 +263,25 @@ impl Core {
     fn dispatch(&mut self, id: u64, f: Frame) -> io::Result<Frame> {
         let r = self.book.dispatch(id, f, &self.cards, self.stamp)?;
         // Warm und resume ändern keines der veröffentlichten Felder.
-        if matches!(f[0], 0 | 14) {
+        if f[0] == 14 {
             self.sampled = None
         }
         if matches!(f[0], 0 | 1 | 3 | 14) || (matches!(f[0], 2 | 5 | 10) && r[0] == 0) {
             publish(&mut self.map, &self.cards, self.stamp, &self.book)
         }
         Ok(r)
+    }
+    // Nur eine Platzanfrage ohne Prozessanmeldung kann beim Trennen
+    // ausschließlich die logische Vormerkung ändern. Messalter beibehalten.
+    fn trennen(&mut self, id: u64, nutzung: Nutzung) -> io::Result<()> {
+        if self.failed || nutzung == Nutzung::Leser {
+            return Ok(());
+        }
+        if nutzung == Nutzung::Aktiv {
+            self.sampled = None;
+        }
+        self.dispatch(id, [0; 8])?;
+        Ok(())
     }
     fn request(&mut self, id: u64, f: Frame, ack: &Answer) -> io::Result<Option<Frame>> {
         if self.failed {
@@ -325,8 +354,30 @@ impl Core {
         Ok(())
     }
 }
+// Diese Aufrufe hinterlassen weder Platz, Vormerkung noch Warteschlangeneintrag.
+// Auch neue Aufrufe werden bis zur expliziten Prüfung vorsichtig abgemeldet.
+fn lesend(op: u64) -> bool {
+    matches!(op, 1 | 9 | 15 | 16)
+}
 fn erlaubt(version: u64, op: u64) -> bool {
     matches!((version, op), (3, 1..=9 | 15 | 16) | (4, 10..=13))
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Nutzung {
+    Leser,
+    NurPlatz,
+    Aktiv,
+}
+impl Nutzung {
+    fn mit(self, op: u64) -> Self {
+        if lesend(op) || self == Self::Aktiv {
+            self
+        } else if op == 10 {
+            Self::NurPlatz
+        } else {
+            Self::Aktiv
+        }
+    }
 }
 fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
     let h = read(&mut s)?;
@@ -337,6 +388,7 @@ fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
     }
     write(&mut s, [0, version, epoch, id, 0, 0, 0, 0])?;
     let (ack, rx) = mpsc::sync_channel(1);
+    let mut nutzung = Nutzung::Leser;
     while let Ok(f) = read(&mut s) {
         if f[0] == 0 {
             break;
@@ -347,6 +399,7 @@ fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
             }
             continue;
         }
+        nutzung = nutzung.mit(f[0]);
         let result = {
             let mut c = core.lock().map_err(|_| io::Error::other("Planer"))?;
             match c.request(id, f, &ack) {
@@ -369,11 +422,11 @@ fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
             break;
         }
     }
-    let mut c = core.lock().map_err(|_| io::Error::other("Planer"))?;
-    if !c.failed {
-        c.dispatch(id, [0; 8])?;
+    if nutzung == Nutzung::Leser {
+        return Ok(());
     }
-    Ok(())
+    let mut c = core.lock().map_err(|_| io::Error::other("Planer"))?;
+    c.trennen(id, nutzung)
 }
 /// Meldet das Ende eines Modellprozesses als Ereignis, ohne Abfragetakt.
 fn watch(core: &Shared, id: u64) {
@@ -587,6 +640,7 @@ fn version_begrenzt_aufrufe() {
             erlaubt(3, op),
             (1..=9).contains(&op) || matches!(op, 15 | 16)
         );
+        assert_eq!(lesend(op), [1, 9, 15, 16].contains(&op));
         assert_eq!(erlaubt(4, op), (10..=13).contains(&op));
     }
 }
@@ -632,5 +686,54 @@ fn vorabmessung_ersetzt_keine_frische_abfrage() -> io::Result<()> {
     assert!(requests.try_recv().is_err());
     drop(core);
     drop(guard);
+    fs::remove_dir_all(dir)
+}
+
+#[cfg(test)]
+mod dauertest;
+
+#[test]
+fn reine_platzrueckgabe_behaelt_das_messalter() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("platzcache-{}-{}", std::process::id(), now()));
+    fs::create_dir(&dir)?;
+    let (sensor, requests) = mpsc::sync_channel(1);
+    let (ack, _rx) = mpsc::sync_channel(1);
+    let zeit = std::time::Instant::now();
+    let mut c = Core {
+        sensor,
+        book: ledger::Ledger::open(&dir)?,
+        map: MmapMut::map_anon(SIZE)?,
+        cards: vec![Card {
+            bus: 1,
+            uuid: 9,
+            free: 7000,
+            total: 8192,
+            ..Default::default()
+        }],
+        stamp: now(),
+        voraus: false,
+        sampled: Some(zeit),
+        pending: Vec::new(),
+        failed: false,
+    };
+    let platz = [10, 0, 1000, 0, 0, 0, 0, 0];
+    let art = Nutzung::Leser.mit(10).mit(10);
+    assert_eq!(art, Nutzung::NurPlatz);
+    assert_eq!(c.dispatch(1, platz)?[0], 0);
+    assert_eq!(c.book.pending(1), 1000);
+    c.trennen(1, art)?;
+    assert_eq!(c.book.pending(1), 0);
+    assert_eq!(words(&c.map)[8].load(SeqCst), 0);
+    assert_eq!(c.sampled, Some(zeit));
+    c.sampled = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+    c.trennen(2, art)?;
+    assert!(c.request(3, platz, &ack)?.is_none());
+    requests.try_recv().unwrap();
+    c.sampled = Some(zeit);
+    let aktiv = art.mit(11).mit(10).mit(15);
+    assert_eq!(aktiv, Nutzung::Aktiv);
+    c.trennen(4, aktiv)?;
+    assert!(c.sampled.is_none());
+    drop(c);
     fs::remove_dir_all(dir)
 }

@@ -19,6 +19,9 @@ impl Baum {
     pub fn wieder(pid: u32, start: u64) -> io::Result<Self> {
         Self::neu(pid, start)
     }
+    pub fn server_aktiv(&self) -> bool {
+        crate::prozess::start(self.0).ok().flatten() == Some(self.1)
+    }
     pub fn leer(&self) -> bool {
         !crate::prozess::lebt(self.0, self.1)
     }
@@ -39,7 +42,7 @@ mod win {
         Win32::{
             Foundation::{
                 DuplicateHandle, DUPLICATE_HANDLE_OPTIONS, ERROR_INVALID_PARAMETER,
-                ERROR_NO_MORE_FILES, HANDLE, WAIT_OBJECT_0,
+                ERROR_NO_MORE_FILES, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
             },
             System::{
                 Diagnostics::ToolHelp::{
@@ -56,7 +59,7 @@ mod win {
         },
     };
 
-    pub struct Baum(OwnedHandle);
+    pub struct Baum(OwnedHandle, Option<OwnedHandle>);
     fn fehler(e: windows::core::Error) -> io::Error {
         io::Error::other(e.to_string())
     }
@@ -95,9 +98,9 @@ mod win {
             }
             // SAFETY: Kein Abbruchlimit, keine vererbbaren Griffe. Die Zuweisung gilt
             // vor dem ersten Rechenauftrag. Der Servergriff verhindert PID-Verwechslung.
-            let job = unsafe {
+            let mut job = unsafe {
                 let j = CreateJobObjectW(None, &name(pid, start)).map_err(fehler)?;
-                let job = Self(OwnedHandle::from_raw_handle(j.0));
+                let job = Self(OwnedHandle::from_raw_handle(j.0), None);
                 if !job.enthaelt(&server)? {
                     AssignProcessToJobObject(j, HANDLE(server.as_raw_handle())).map_err(fehler)?
                 }
@@ -119,6 +122,12 @@ mod win {
                 )
             }
             .map_err(fehler)?;
+            // Nur ein Wartegriff bleibt beim Dienst. Der ursprüngliche Griff und
+            // die erneute Startzeitprüfung sichern die Identität während der Übergabe.
+            // SAFETY: Eigener, nicht vererbbarer Griff, nur SYNCHRONIZE.
+            let wait = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }.map_err(fehler)?;
+            // SAFETY: Einmalige Übernahme des eben geöffneten Prozessgriffs.
+            job.1 = Some(unsafe { OwnedHandle::from_raw_handle(wait.0) });
             if crate::prozess::start(pid)? != Some(start) {
                 return Err(io::Error::other("Server beendet"));
             }
@@ -164,7 +173,15 @@ mod win {
         pub fn wieder(pid: u32, start: u64) -> io::Result<Self> {
             // SAFETY: JOB_OBJECT_QUERY. Ein fehlender Griff ist kein Leerbeleg.
             let h = unsafe { OpenJobObjectW(0x0004, false, &name(pid, start)) }.map_err(fehler)?;
-            Ok(Self(unsafe { OwnedHandle::from_raw_handle(h.0) }))
+            Ok(Self(unsafe { OwnedHandle::from_raw_handle(h.0) }, None))
+        }
+        // Nach Neustart zählt nur das Jobende für die Freigabe. Alte
+        // Verbindungen dürfen keine neue Rechenzeit mehr erhalten.
+        pub fn server_aktiv(&self) -> bool {
+            self.1.as_ref().is_some_and(|p| {
+                // SAFETY: Gültiger Griff auf genau diesen Prozess, kein Warten.
+                unsafe { WaitForSingleObject(HANDLE(p.as_raw_handle()), 0) == WAIT_TIMEOUT }
+            })
         }
         pub fn leer(&self) -> bool {
             let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
