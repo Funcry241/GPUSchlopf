@@ -37,3 +37,25 @@ Bei einem separaten Modellprozess immer external verwenden. Im Papieradapter gil
 Intern gilt die monotone Prozesszeit. Beim Start setzt der Dienst am letzten gebuchten Beginn oder späteren Nachtrag an. Die Pause während eines Neustarts gibt kein Zeitguthaben. Verspätete Endmeldungen verlängern die Buchung. Jede offene Zusage sperrt das Modell für andere Clients, auch nach Ablauf der Frist. Der Dienst schreibt vor der Antwort vollständige Datensätze direkt in zwei offene Dateien. Es gibt keinen Schreibpuffer im Programm. Der Betriebssystemcache bleibt aktiv. Das schützt beim Abbruch einzelner Prozesse. Gegen Stromausfall oder Betriebssystemabsturz besteht keine Haltbarkeitsgarantie. Unvollständige letzte Datensätze werden beim Start verworfen. Der Dienst verdichtet das Speicherbuch beim Neustart und synchronisiert es vor dem Austausch. Die Zeitdatei wächst mit jeder Buchung. Zeitkritische Projekte sollen zusammengehörige Kurzaufträge in einem Stapel anmelden.
 
 Antwortwort 7 einer Neuzusage misst den Aufwand für die beiden gesicherten Schreibvorgänge in Nanosekunden. Die Probe ermittelt die Restzeit für jeden einzelnen Aufruf vor der Perzentilbildung. Zusätzlich misst der Release-Test warme_zusage mit simuliertem Speicher die Reaktivierung eines bereits belegten Modells einschließlich Zeitbuch. Die daraus abgeleiteten Stapelgrößen bei Neuzusagen sind rechnerische Richtwerte und keine Messung der Modellleistung.
+
+## Protokoll 4 · getrennter Modellprozess (DepotSchlopf mit Ollama)
+
+Vier Aufrufe in src/leitung.rs, nur std, ohne unsafe und ohne neue Abhängigkeit. Die Datei wird wortgleich in das Projekt kopiert. Protokoll 3 bleibt unverändert.
+
+| Aufruf | Rahmen | Antwort bei Status 0 |
+|---|---|---|
+| anfragen | 10, PCI oder 0, bis zu drei Größen in MiB nach Vorliebe | PCI, MiB, Index der Größe, Gerätekennung in zwei Worten |
+| besitzer | 11, PID des Modellprozesses | Startzeit des Prozesses |
+| rechnen | 12, Modellnummer, Wunsch in ms, Mindestzeit in ms | gewährte ms, Ende |
+| fertig | 13 | berechnete ms |
+
+Status 1 falsche Reihenfolge, 2 belegt, 3 Pause mit Wartezeit in ms, 4 Vorrang für einen eiligen Auftrag. Rahmen 14 meldet intern das Prozessende.
+
+- Speicher gilt je Lauf, Rechenzeit je Schritt. Laden, Prüfen und Pausen zwischen den Schritten verbrauchen keine Rechenzeit, sofern sie außerhalb von rechnen und fertig liegen.
+- Vor jedem Schritt bucht der Dienst die volle gewährte Zeit. fertig ersetzt sie durch die gemessene Dauer. Die Grenze von 180 s je 600 s bleibt bestehen. Der Dienst kürzt den Wunsch auf die Restzeit und lehnt unterhalb der Mindestzeit mit genauer Wartezeit ab.
+- Ohne gemeldeten Modellprozess gibt es keine Rechenzeit. Stirbt der Client vorher, ist deshalb nichts geladen und der Platz sofort frei. Danach gilt allein das vom Dienst geprüfte Ende dieses Prozesses (PID und Startzeit). Eine eigene Rückgabe entfällt, Trennen genügt.
+- Ohne fertig läuft die Zeit bis zum Prozessende weiter und sperrt das Modell, auch über einen Neustart des Dienstes hinweg.
+- Die Modellnummer stammt aus dem SHA-256 des Modells, nicht aus dem Namen. DepotSchlopf wechselt seine Aliasnamen beim Update, der Name wäre keine stabile Kennung. Die Modellpflege bleibt beim jeweiligen Projekt.
+- Der Platz bleibt während des Laufs vollständig abgezogen, auch wenn der Treiber das geladene Modell bereits zählt. Das ist vorsichtig und kann kleine Aufträge auf derselben Karte bis zum Laufende aufhalten.
+
+Grenze: Geprüft wird der gemeldete Serverprozess. Ollama rechnet in einem Kindprozess. DepotSchlopf beendet den Prozessbaum mit taskkill /t. Wird nur der Server von außen beendet, kann das Kind kurz weiterleben. Sein geladener Speicher fehlt dann weiter im Messwert, noch nicht geladener nicht.

@@ -2,7 +2,9 @@
 mod budget;
 mod learn;
 mod ledger;
+pub mod leitung;
 mod plan;
+mod prozess;
 use interprocess::local_socket::{prelude::*, GenericNamespaced, ListenerOptions, Stream};
 use memmap2::{Mmap, MmapMut};
 pub use plan::{Job, Plan};
@@ -41,6 +43,8 @@ pub struct Card {
     pub total: u64,
     pub load: u64,
     pub display: bool,
+    /// Gerätekennung des Treibers, 0 falls unbekannt.
+    pub uuid: u128,
 }
 pub type Frame = [u64; 8];
 const VERSION: u64 = 3;
@@ -212,10 +216,12 @@ impl Client {
 type Message = (u64, Frame, mpsc::SyncSender<Frame>);
 fn peer(mut s: Stream, id: u64, epoch: u64, tx: mpsc::Sender<Message>) -> io::Result<()> {
     let h = read(&mut s)?;
-    if h[..2] != [0, VERSION] {
+    // Protokoll 4 ergänzt 3 und lässt dessen Aufrufe unverändert.
+    let version = h[1];
+    if h[0] != 0 || !(VERSION..=4).contains(&version) {
         return Ok(());
     }
-    write(&mut s, [0, VERSION, epoch, id, 0, 0, 0, 0])?;
+    write(&mut s, [0, version, epoch, id, 0, 0, 0, 0])?;
     let (ack, rx) = mpsc::sync_channel(1);
     while let Ok(f) = read(&mut s) {
         if f[0] == 0 || tx.send((id, f, ack.clone())).is_err() {
@@ -228,6 +234,15 @@ fn peer(mut s: Stream, id: u64, epoch: u64, tx: mpsc::Sender<Message>) -> io::Re
     }
     let _ = tx.send((id, [0; 8], ack));
     Ok(())
+}
+/// Meldet das Ende eines Modellprozesses als Ereignis, ohne Abfragetakt.
+fn watch(tx: &mpsc::Sender<Message>, id: u64, pid: u32, start: u64) {
+    let tx = tx.clone();
+    thread::spawn(move || {
+        prozess::warten(pid, start);
+        let (ack, _) = mpsc::sync_channel(1);
+        let _ = tx.send((id, [14, 0, 0, 0, 0, 0, 0, 0], ack));
+    });
 }
 pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<()> {
     fs::create_dir_all(&dir)?;
@@ -270,6 +285,10 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
     let (tx, rx) = mpsc::channel::<Message>();
     let (ask, requests) = mpsc::sync_channel(1);
     let wake = tx.clone();
+    let ends = tx.clone();
+    for (id, pid, start) in book.besitzer() {
+        watch(&tx, id, pid, start);
+    }
     let (give, data) = mpsc::sync_channel(1);
     thread::spawn(move || {
         let mut stamp = stamp;
@@ -291,14 +310,14 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
                 valid = true;
             } else {
                 let fresh = valid && sampled.elapsed() < std::time::Duration::from_millis(250);
-                if matches!(f[0], 1 | 3) || (f[0] == 2 && !fresh) {
+                if matches!(f[0], 1 | 3) || (matches!(f[0], 2 | 10) && !fresh) {
                     if pending.is_empty() && (book.reap().is_err() || ask.send(()).is_err()) {
                         break;
                     }
                     pending.push((id, f, ack));
                     continue;
                 }
-                if f[0] == 0 {
+                if matches!(f[0], 0 | 14) {
                     valid = false
                 }
                 let Ok(reply) = book.dispatch(id, f, &cards, stamp) else {
@@ -306,6 +325,9 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
                 };
                 if !matches!(f[0], 6 | 8 | 9) {
                     publish(&mut map, &cards, stamp, &book)
+                }
+                if f[0] == 11 && reply[0] == 0 {
+                    watch(&ends, id, f[1] as u32, reply[1]);
                 }
                 let _ = ack.send(reply);
                 continue;

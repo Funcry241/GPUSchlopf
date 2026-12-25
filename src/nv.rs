@@ -19,6 +19,7 @@ struct Api {
     driver: unsafe extern "C" fn(*mut c_char, u32) -> u32,
     device: unsafe extern "C" fn(u32, *mut Handle) -> u32,
     name: unsafe extern "C" fn(Handle, *mut c_char, u32) -> u32,
+    uuid: Option<unsafe extern "C" fn(Handle, *mut c_char, u32) -> u32>,
     pci: unsafe extern "C" fn(Handle, *mut Pci) -> u32,
     memory: Option<unsafe extern "C" fn(Handle, *mut Mem) -> u32>,
     load: Option<unsafe extern "C" fn(Handle, *mut Util) -> u32>,
@@ -59,6 +60,7 @@ impl Api {
                 driver: sym!("nvmlSystemGetDriverVersion"),
                 device: sym!("nvmlDeviceGetHandleByIndex_v2"),
                 name: sym!("nvmlDeviceGetName"),
+                uuid: optional!("nvmlDeviceGetUUID"),
                 pci: sym!("nvmlDeviceGetPciInfo_v3"),
                 memory: optional!("nvmlDeviceGetMemoryInfo_v2"),
                 load: optional!("nvmlDeviceGetUtilizationRates"),
@@ -83,6 +85,21 @@ fn string(s: &[c_char]) -> String {
     )
     .into_owned()
 }
+/// `GPU-` und 32 Hexziffern. Andere Formen gelten als unbekannt.
+fn uuid(text: &str) -> u128 {
+    let hex = text.strip_prefix("GPU-").unwrap_or("").replace('-', "");
+    if hex.len() == 32 {
+        u128::from_str_radix(&hex, 16).unwrap_or(0)
+    } else {
+        0
+    }
+}
+#[test]
+fn geraetekennung() {
+    let id = "GPU-12345678-1234-1234-1234-123456789abc";
+    assert_eq!(uuid(id), 0x12345678_1234_1234_1234_123456789abc);
+    assert_eq!(uuid("MIG-1"), 0);
+}
 fn check(code: u32, what: &str) -> Result<(), String> {
     if code == 0 {
         Ok(())
@@ -92,6 +109,7 @@ fn check(code: u32, what: &str) -> Result<(), String> {
 }
 struct Gpu {
     handle: Handle,
+    uuid: u128,
     card: Card,
     max: (Option<u32>, Option<u32>),
     link: (Option<u32>, Option<u32>),
@@ -169,8 +187,14 @@ impl Session {
             }
             check((a.name)(h, name.as_mut_ptr(), 96), "Name")?;
             check((a.pci)(h, &mut pci), "PCI")?;
+            let mut id = [0; 96];
+            let uuid = match a.uuid {
+                Some(f) if f(h, id.as_mut_ptr(), 96) == 0 => uuid(&string(&id)),
+                _ => 0,
+            };
             Ok(Gpu {
                 handle: h,
+                uuid,
                 card: Card {
                     name: string(&name),
                     bus: string(&pci.busId),
@@ -271,6 +295,7 @@ impl Session {
                     total: c.memory.as_ref().map_or(0, |m| m.total >> 20),
                     load: c.load.unwrap_or(101) as u64,
                     display: number(self.api.display, g.handle) != Some(0),
+                    uuid: g.uuid,
                 }
             })
             .collect()
