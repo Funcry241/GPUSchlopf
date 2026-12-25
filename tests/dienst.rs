@@ -48,6 +48,8 @@ fn gemeinsames_lagebild() {
     let r = a.batch(job, std::num::NonZeroU16::new(8).unwrap()).unwrap();
     assert_eq!((r[0], r[5]), (0, 8));
     a.finish(Duration::from_millis(12)).unwrap();
+    assert_eq!(b.bilanz(1).unwrap()[2..4], [3, 2]);
+    assert!(a.bilanz(99).is_err());
     assert!(serve(dir.clone(), Vec::new).is_err());
 }
 #[test]

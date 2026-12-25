@@ -329,3 +329,60 @@ fn warm_sofort_wieder_nutzbar_bis_zu_hitze_oder_platzbedarf() {
     drop(b);
     fs::remove_dir_all(d).unwrap()
 }
+
+#[path = "stunde.rs"]
+mod stunde;
+
+#[test]
+fn wartende_bleiben_in_reihenfolge_und_eilige_gehen_vor() {
+    let d = dir("folge14");
+    let mut b = Ledger::open(&d).unwrap();
+    let a = bereit(&mut b, 1);
+    let gross = [10, 1, 20480, 0, 0, 77, 2];
+    let klein = [10, 1, 100, 0, 0, 77, 3];
+    assert_eq!(ruf(&mut b, 2, 100, &gross)[0], 2);
+    assert_eq!(ruf(&mut b, 3, 200, &klein)[0], 2);
+    assert_eq!(ruf(&mut b, 4, 300, &gross)[0], 2);
+    assert_eq!(b.plan.first_place(1, 300), Some([77, 2]));
+    assert_eq!(b.plan.first_place(2, 300), None);
+    b.plan.submit(5, [2, 1, 9000, 42, 9000, 10, 1, 0], 400);
+    assert_eq!(ruf(&mut b, 1, 500, &[12, 1, 20000, 1000])[0], 4);
+    b.plan.cancel(5);
+    ruf(&mut b, 1, 600, &[0]);
+    ende(a);
+    ruf(&mut b, 1, 601, &[14]);
+    assert_eq!(ruf(&mut b, 3, 602, &klein)[0], 2);
+    assert_eq!(ruf(&mut b, 2, 603, &gross)[0], 0);
+    assert_eq!(b.plan.first_place(1, 604), Some([77, 3]));
+    assert_eq!(b.plan.first_place(1, 66_000), None);
+    drop(b);
+    fs::remove_dir_all(d).unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn dienstende_allein_entsperrt_nicht() {
+    let d = dir("rechnerstart");
+    let mut b = Ledger::open(&d).unwrap();
+    let k = bereit(&mut b, 1);
+    ruf(&mut b, 1, 1000, &[12, 1, 20000, 1000]);
+    drop(b);
+    ende(k);
+    let mut b = Ledger::open(&d).unwrap();
+    b.reap().unwrap();
+    assert_eq!(b.pending(1), 20480);
+    drop(b);
+    let marker = fs::read_dir(&d)
+        .unwrap()
+        .flatten()
+        .find(|f| f.file_name().to_string_lossy().starts_with("system-"))
+        .unwrap()
+        .path();
+    // Nur diesen privaten Testdatensatz als früheren Boot kennzeichnen.
+    fs::write(marker, format!("{:032x}{:032x}", 7u128, !7u128)).unwrap();
+    let b = Ledger::open(&d).unwrap();
+    assert_eq!(b.pending(1), 0);
+    assert!(!b.rechnet(1));
+    drop(b);
+    fs::remove_dir_all(d).unwrap()
+}

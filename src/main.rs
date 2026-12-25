@@ -54,7 +54,28 @@ fn dienst() -> ExitCode {
     };
     ende(code, &e)
 }
+fn bilanz() -> io::Result<bool> {
+    let mut c = gpuschlopf::Client::connect(&gpuschlopf::home()?)?;
+    let lage = c
+        .snapshot()
+        .ok_or_else(|| io::Error::other("Lage gerade in Änderung"))?;
+    let mut out = String::from("Seit Dienststart · GPU-Last aus vorhandenen Stichproben\n");
+    for karte in lage[2..].as_chunks::<6>().0.iter().take(lage[1] as usize) {
+        let [_, bus, zahl, wechsel, n, summe, extra, _] = c.bilanz(karte[0])?;
+        let mittel = if n == 0 {
+            "unbekannt".into()
+        } else {
+            format!("{:.1} %", summe as f64 / n as f64).replace('.', ",")
+        };
+        writeln!(out,"PCI {bus:08x} · Last {mittel} ({n} Werte) · {zahl} Zusagen · {wechsel} Modellwechsel · Zusatzzeit zugesagt {}",Zeit(extra.saturating_mul(1000))).unwrap();
+    }
+    send(&out)?;
+    Ok(true)
+}
 fn run() -> io::Result<bool> {
+    if std::env::args().nth(1).as_deref() == Some("--bilanz") {
+        return bilanz();
+    }
     let started = Instant::now();
     #[cfg(windows)]
     let dxgi = {

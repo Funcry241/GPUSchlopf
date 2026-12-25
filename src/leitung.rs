@@ -91,6 +91,15 @@ pub struct Platz {
 impl Platz {
     /// Bis zu drei Größen in MiB, die liebste zuerst. Wartet nie auf freien Speicher.
     pub fn anfragen(heim: &Path, groessen: &[u64]) -> Result<Self, Absage> {
+        Self::anfragen_fuer(heim, groessen, 0, u64::from(std::process::id()))
+    }
+    /// Für Wiederholungen dieselbe Modell- und Projektkennung benutzen.
+    pub fn anfragen_fuer(
+        heim: &Path,
+        groessen: &[u64],
+        modell: u64,
+        projekt: u64,
+    ) -> Result<Self, Absage> {
         let adresse =
             std::fs::read_to_string(heim.join(".gpuschlopf/adresse")).map_err(|_| Absage::Fehlt)?;
         // Nur der eigene Rechner. Ein fremder Pfad in der Datei darf nicht hinausführen.
@@ -103,12 +112,20 @@ impl Platz {
         let pfad = format!(r"\\.\pipe\{adresse}");
         let leitung =
             oeffnen(|| File::options().read(true).write(true).open(&pfad)).ok_or(Absage::Fehlt)?;
-        Self::ueber(leitung, groessen)
+        Self::verbinden(leitung, groessen, modell, projekt)
     }
 
     pub fn ueber(
+        leitung: impl Read + Write + Send + 'static,
+        groessen: &[u64],
+    ) -> Result<Self, Absage> {
+        Self::verbinden(leitung, groessen, 0, 0)
+    }
+    fn verbinden(
         mut leitung: impl Read + Write + Send + 'static,
         groessen: &[u64],
+        modell: u64,
+        projekt: u64,
     ) -> Result<Self, Absage> {
         let (hin, auftraege) = mpsc::channel::<Rahmen>();
         let (antworten, her) = mpsc::channel();
@@ -138,7 +155,7 @@ impl Platz {
         if !matches!(gruss, [0, VERSION, ..]) {
             return Err(Absage::Fehlt);
         }
-        let mut r = [10, 0, 0, 0, 0, 0, 0, 0];
+        let mut r = [10, 0, 0, 0, 0, modell, projekt, 0];
         if groessen.is_empty() || groessen.len() > 3 {
             return Err(Absage::Ungueltig);
         }

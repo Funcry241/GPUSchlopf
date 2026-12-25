@@ -14,7 +14,7 @@ request(Job) wählt mit bus=0 automatisch oder respektiert eine feste PCI-Kennun
 ## r8 · Schlafzeiten
 duration_ms reserviert 1 bis 180000 ms. Status 3 bedeutet Pause. Antwortwort 4 enthält bei Zusage die exklusive Endzeit in Unix-Millisekunden. Vor diesem Zeitpunkt muss das Projekt selbst anhalten. Nach warm() setzt resume(ms) nur bei freiem Budget fort. Der Dienst unterbricht keine fremden Prozesse. reserve() ist die Kurzform für 1000 ms. Dasselbe Modell erhält auf beiden Karten zusammen 180 s Grundbudget je gleitenden 600 s, mit der unten beschriebenen Ausnahme. warm() schließt das Fenster zur gemessenen Zeit, mindestens 1 ms. Eine Verkürzung darf gemeinsam mit der nächsten Buchung geschrieben werden. Bei Dienstabbruch davor bleibt das volle Fenster gebucht. Zeitfenster desselben Modells überlappen nicht. Das lokale Zeitbuch wird vor Zusage ergänzt. Die absolute Endzeit dient dem Client zur Orientierung. Für eigene Haltepunkte zusätzlich eine monotone Uhr verwenden. Inaktive Modelle werden nie selbständig geweckt.
 
-## r9 · Erste Projektanbindung (ab r14 entfernt)
+## r9 · Erste Projektanbindung (ab r15 entfernt)
 Das Beispiel papier ist entfernt. Es bildete die Modellnummer aus dem Namen und teilte das Zeitbudget deshalb nicht mit Protokoll 4. DepotSchlopf nutzt Protokoll 4. Externe Zusagen, die papier früher hinterlassen hat, bleiben wie unten beschrieben gesperrt.
 
 ## r10 · Messung, Stapel und Kartenwahl
@@ -74,7 +74,23 @@ Jeder bestätigte Zustandswechsel eines Modellprozesses steht in einem vollstän
 
 Die erste verkürzte Zeitbuchung verändert das Format des Zeitbuchs. Vor einer Rückkehr zu r11 oder älter alle Modellprozesse beenden und den Datenbestand getrennt sichern. Frühere Versionen können die verkürzte Buchung nicht lesen und kennen die neuen Plätze nicht.
 
-## r14 · Start durch ein Projekt
+## r14
+
+### Konkurrenz und Haltezeit
+
+Protokoll 4, Aufruf 10 akzeptiert optional in Wort 5 die Modellkennung und in Wort 6 die Projektkennung (Zählung ab 0). Platz::anfragen_fuer(heim, groessen, modell, projekt) bei jedem Versuch mit demselben Paar aufrufen. Pro Paar höchstens eine offene Anfrage. Diese Kennungen dienen der Warteliste. Für das Zeitbuch ist weiterhin das tatsächlich verwendete Modell aus rechnen maßgeblich. Platz::anfragen übermittelt jetzt die Prozessnummer als Projekt. Ältere Clients ohne beide Angaben lassen sich nur über ihre größte angefragte Speichergröße unterscheiden. Die neuen Identitäten sind erst nach Aktualisierung der jeweiligen Projektkopie von leitung.rs verfügbar.
+
+Nach erfolgloser Suche merkt der Dienst den Platzbedarf für eine geeignete Karte vor. Bis zu 1024 offene Anfragen bleiben in Eingangsreihenfolge. Wiederholungen erneuern den eigenen Eintrag. Mit Modellkennung gilt er 65 s, sonst 30 s. Das erlaubt Wiederholungen nach einer Minute, kann bei ausgebliebener Wiederholung aber einen freien Platz so lange blockieren. Bei erfolgreicher Zuteilung entfällt nur der eigene Eintrag. Verbindungsabbrüche nach einer Ablehnung behalten die Reihenfolge. Die Liste gilt je Dienstlauf.
+
+Nach Serveranmeldung und erster Rechenzusage schützt eine Haltezeit vor sofortiger Verdrängung durch andere Platzanfragen. Sie beträgt das Fünffache der Zeit zwischen Anmeldung und erster Zusage, mindestens 20 s und höchstens 180 s. Dieser Abstand ist ein Näherungswert. Zeitbudget, Temperatur und eiliger Bedarf aus Protokoll 3 bleiben vorrangig. Bei bekannter Temperatur und einer Mindestdauer bis 20 s begrenzt der Dienst auch das Grundpaket auf 20 s. Ein Client mit längerer Mindestdauer kann weiterhin ein längeres Grundpaket erhalten. Zusatzpakete setzen weiterhin eine Mindestdauer bis 20 s voraus. Die Karte wird nur an Schrittgrenzen geprüft.
+
+### Wiederanlauf und Beobachtung
+
+Bei der Registrierung hinterlegt der Dienst je Besitzer die Windows-Startkennung mit Kontrollwert. Ist die Gruppe beim nächsten Dienststart nicht mehr zu öffnen, wird nur bei nachweislich verändertem Systemstart und beendetem Server automatisch aufgeräumt. Ohne gültigen Nachweis bleibt der Platz gesperrt. Die Startkennung wird nur bei bekanntem Antwortformat von SystemBootEnvironmentInformation ausgewertet. Alte Buchungen ohne Nachweis bleiben konservativ gesperrt. Der Windows-Test simuliert eine frühere Startkennung im Testverzeichnis.
+
+Protokoll 3, Aufruf 15 mit PCI in Wort 1 liest die Bilanz seit Dienststart. Antwortworte 0 bis 7 enthalten Status, PCI, erfolgreiche Rechenzusagen, Wechsel zwischen Modellkennungen, Zahl gültiger Lastwerte, Summe dieser Prozentwerte, zugesagte Zusatzzeit in ms und ein reserviertes Wort. Die Zähler werden nur bei vorhandenen Sensorergebnissen oder Zusagen aktualisiert. Kein zusätzlicher Treiberaufruf. Wechsel zählen Modellkennungen aufeinanderfolgender Zusagen. Tatsächliche Ladevorgänge, Inferenzdauer und über die Zeit gemittelte Auslastung sind damit nicht belegt.
+
+## r15 · Start durch ein Projekt
 
 Ein Projekt darf `gpuschlopf.exe --dienst` selbst starten, ohne Konsolenfenster und außerhalb seiner eigenen Prozessgruppe, damit der Dienst das Projekt überlebt. Bereit ist der Dienst, sobald `anfragen` eine andere Antwort als „fehlt“ gibt. Fehlermeldungen gehen auf stderr. Der Rückgabewert sagt, ob ein neuer Start hilft:
 
