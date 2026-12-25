@@ -18,9 +18,9 @@ jobs:
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked
-      - run: cargo +stable build --release --locked
+      - run: .\tools\vergleich.ps1 -NurBuild
       - uses: actions/upload-artifact@v7
         with:
-          name: GPUSchlopf-Windows-x64-r1
-          path: target/release/gpuschlopf.exe
+          name: GPUSchlopf-Windows-x64-r2
+          path: target/tuned/gpuschlopf.exe
           if-no-files-found: error

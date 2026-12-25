@@ -8,3 +8,33 @@
 - Tests nach fachlichem Verhalten bündeln und Fehlerfälle bei Vereinfachungen erhalten.
 - Änderungen an Verhalten und Bedienung dokumentieren. Vor Freigabe Formatierung, Clippy, Tests und Windows-Build prüfen.
 - Pro Revision Versionsangabe, Anleitung und Namen des Windows-Artefakts gemeinsam aktualisieren.
+
+## Leistung ab der ersten Implementierung · ab r2
+
+Korrektheit und Leistung sind gleichwertige Abnahmekriterien. Bereits der erste
+Entwurf einer leistungsrelevanten Funktion braucht einen reproduzierbaren Test
+mit realistischem Datenumfang, einer Referenz und überprüftem Ergebnis.
+
+1. Algorithmus und Datenlayout zuerst prüfen. Kopien, Allokationen, Synchronisation
+   und CPU/GPU-Transfers minimieren. Unabhängige Arbeit parallelisieren, sofern
+   Wartezeit und Verwaltungsaufwand zusammen sinken. Ereignisse statt Polling.
+2. Pro Revision Laufzeit und Streuung gegen eine benannte Referenz vergleichen.
+   Mikrotests und vollständige Aufträge getrennt ausweisen. Speichermaximum,
+   Startkosten und Leerlauf einbeziehen. Hardware, Compiler, Optionen, Messumfang
+   und Grenzen der Aussage dokumentieren. Rückschritte untersuchen und offenlegen.
+   Bei neuen Bestwerten die Referenz nach reproduzierbarer Gegenprobe nachziehen.
+3. Compiler ab dem ersten Build mitprüfen. Portabel mit Optimierungsstufe 3 bauen.
+   Fat LTO, eine Codegen-Einheit und Abbruch bei Panic als Paket gegen Release
+   messen. Abort beendet den Prozess ohne Stack-Unwinding. Vor einem dauerhaften
+   Dienst oder einer Bibliothek die Fehlerisolation erneut bewerten.
+4. Native CPU-Optimierung nur auf dem Zielrechner. PGO nur mit erfolgreichen,
+   repräsentativen Arbeitslasten trainieren und mit separaten Läufen prüfen.
+   SIMD und automatische Vektorisierung dort prüfen, wo Datenparallelität vorliegt.
+   Spezialisierte Pfade brauchen eine portable Alternative und Ergebnisgleichheit.
+5. Rust bleibt die Grundlage. Messbare Grenzen von Rust, Bibliotheken, Treibern
+   oder externen Prozessen benennen. Andere Sprachen oder native Bibliotheken vor
+   dem Einsatz gemeinsam bewerten. CUDA und PTX bleiben vorerst außen vor.
+6. Im geplanten Sparbetrieb je Modell maximal drei Minuten je zehn Minuten,
+   zeitversetzt und konfigurierbar, ohne Übertrag. Ohne Auftrag schlafen die
+   Modelle. Speicher bei Bedarf freigeben. Bereitschaft und Entladen anhand von
+   Energiebedarf und Wiederanlaufkosten vergleichen.
