@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory(prefix="Papier Test ") as tmp:
         data.mkdir()
         script = source.replace("https://github.com/Funcry241/DepotSchlopf.git",
                                 '"' + str(repo) + '"')
-        script = script.replace('"%GPU%" --bilanz', 'echo bilanz>>bilanz.txt')
+        script = script.replace('"%GPU%" --bilanz', '(echo bilanz)>>bilanz.txt')
         script = script.replace('start "DepotSchlopf Papierpruefung"', 'start "" /wait')
         script = script.replace("choice /c JN /m", "echo").replace("pause", "rem pause")
         script = script.replace('if not "%errorlevel%"=="1" exit /b 1', "rem bestaetigt")
