@@ -29,6 +29,18 @@ pub struct Plan {
     batches: HashMap<u64, (u64, u32)>,
 }
 impl Plan {
+    pub(crate) fn defer_model(&mut self, model: u64) {
+        self.waiting.retain(|q| q.1[3] != model)
+    }
+    pub(crate) fn must_yield(&self, bus: u64, model: u64, t: u64) -> bool {
+        let full = self
+            .batches
+            .get(&bus)
+            .is_some_and(|b| b.0 == model && b.1 >= 16);
+        self.waiting.iter().any(|(_, f, expiry)| {
+            *expiry >= t && (f[1] == 0 || f[1] == bus) && f[3] != model && (full || f[6] == 1)
+        })
+    }
     pub fn cancel(&mut self, id: u64) {
         self.waiting.retain(|q| q.0 != id)
     }

@@ -12,11 +12,13 @@ struct Lease {
     size: u64,
     baseline: u64,
     state: State,
+    until: u64,
     model: u64,
 }
 pub(super) struct Ledger {
     dir: PathBuf,
     plan: Plan,
+    budget: budget::Budget,
     items: HashMap<u64, Lease>,
 }
 fn guard(dir: &Path, id: u64) -> PathBuf {
@@ -63,6 +65,7 @@ impl Ledger {
                         baseline,
                         model,
                         state: State::Orphan,
+                        until: 0,
                     },
                 );
             }
@@ -71,6 +74,7 @@ impl Ledger {
             dir: dir.into(),
             items,
             plan: Plan::default(),
+            budget: budget::Budget::open(dir)?,
         })
     }
     fn path(&self, id: u64) -> PathBuf {
@@ -129,6 +133,10 @@ impl Ledger {
             {
                 return Ok(denied);
             }
+            if !self.budget.fits(model, stamp, f[5]) {
+                self.plan.cancel(id);
+                return Ok([3, 0, 0, 0, 0, 0, 0, 0]);
+            }
             self.plan.submit(id, f, stamp);
             let Some(c) = cards
                 .iter()
@@ -165,7 +173,9 @@ impl Ledger {
                 return Ok([2, 0, 0, 0, 0, 0, 0, 0]);
             };
             let bus = c.bus;
+            let until = self.budget.charge(model, stamp, f[5])?;
             self.plan.grant(id, bus, model);
+            self.plan.defer_model(model);
             let mut file = File::create_new(self.path(id))?;
             writeln!(file, "{bus} {size} {} {model}", c.free)?;
             self.items.insert(
@@ -175,24 +185,38 @@ impl Ledger {
                     size,
                     baseline: c.free,
                     state: State::Promised,
+                    until,
                     model,
                 },
             );
-            return Ok([0, bus, size, model, 0, 0, 0, 0]);
+            return Ok([0, bus, size, model, until, 0, 0, 0]);
         }
         let Some(l) = self.items.get_mut(&id) else {
             return Ok(denied);
         };
-        let info = [0, l.bus, l.size, l.model, 0, 0, 0, 0];
+        let mut info = [0, l.bus, l.size, l.model, l.until, 0, 0, 0];
         match op {
-            3 if l.state == State::Warm
-                || cards.iter().any(|c| {
+            3 if l.state == State::Promised
+                && stamp < l.until
+                && cards.iter().any(|c| {
                     c.bus == l.bus && c.total > 0 && c.free <= l.baseline.saturating_sub(l.size)
                 }) =>
             {
                 l.state = State::Occupied
             }
             4 if l.state == State::Occupied => l.state = State::Warm,
+            7 if l.state == State::Warm => {
+                if !self.budget.fits(l.model, stamp, f[5])
+                    || self.plan.must_yield(l.bus, l.model, stamp)
+                {
+                    return Ok([3; 8]);
+                }
+                l.until = self.budget.charge(l.model, stamp, f[5])?;
+                self.plan.grant(id, l.bus, l.model);
+                self.plan.defer_model(l.model);
+                info[4] = l.until;
+                l.state = State::Occupied;
+            }
             5 => self.remove(id)?,
             _ => return Ok(denied),
         }

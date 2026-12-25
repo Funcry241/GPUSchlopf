@@ -1,4 +1,5 @@
 //! Lokale Steuerleitung. Alle Größen in MiB, Zeiten in ms.
+mod budget;
 mod ledger;
 mod plan;
 use interprocess::local_socket::{prelude::*, GenericNamespaced, ListenerOptions, Stream};
@@ -169,6 +170,9 @@ impl Client {
     pub fn occupied(&mut self) -> io::Result<Frame> {
         self.call([3, 0, 0, 0, 0, 0, 0, 0])
     }
+    pub fn resume(&mut self, duration_ms: u64) -> io::Result<Frame> {
+        self.call([7, 0, 0, 0, 0, duration_ms, 0, 0])
+    }
     pub fn warm(&mut self) -> io::Result<Frame> {
         self.call([4, 0, 0, 0, 0, 0, 0, 0])
     }
@@ -250,7 +254,8 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
                     break;
                 }
             }
-            let Ok(reply) = book.handle(id, f, &cards, stamp) else {
+            let Ok(reply) = book.handle(id, f, &cards, if f[0] == 1 { stamp } else { now() })
+            else {
                 break;
             };
             publish(&mut map, &cards, stamp, &book);
@@ -278,6 +283,8 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
 }
 #[test]
 fn konsistente_felder() {
+    let dir = std::env::temp_dir().join(format!("lage-test-{}-{}", std::process::id(), now()));
+    fs::create_dir(&dir).unwrap();
     let mut m = MmapMut::map_anon(SIZE).unwrap();
     publish(
         &mut m,
@@ -287,7 +294,7 @@ fn konsistente_felder() {
             ..Default::default()
         }],
         123,
-        &ledger::Ledger::open(&std::env::temp_dir()).unwrap(),
+        &ledger::Ledger::open(&dir).unwrap(),
     );
     let a = words(&m);
     assert_eq!(a[0].load(SeqCst), 2);
