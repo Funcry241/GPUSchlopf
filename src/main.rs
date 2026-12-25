@@ -25,6 +25,35 @@ fn send(out: &str) -> io::Result<()> {
     stdout.write_all(out.as_bytes())?;
     stdout.flush()
 }
+/// Rückgabewerte von `--dienst` für ein startendes Projekt, siehe DIENST.md.
+fn dienst() -> ExitCode {
+    use gpuschlopf::Abbruch;
+    let ende = |code: u8, text: &dyn std::fmt::Display| {
+        eprintln!("{text}");
+        ExitCode::from(code)
+    };
+    let mut s = match nv::Session::open() {
+        Ok(s) => s,
+        Err(e) => return ende(2, &e),
+    };
+    let dir = match gpuschlopf::home() {
+        Ok(d) => d,
+        Err(e) => return ende(4, &e),
+    };
+    let Err(e) = gpuschlopf::serve(dir, move || {
+        s.refresh();
+        s.sensors()
+    }) else {
+        return ExitCode::SUCCESS;
+    };
+    let code = match gpuschlopf::abbruch(&e) {
+        Some(Abbruch::LaeuftBereits) => 3,
+        Some(Abbruch::KeineKarte) => 2,
+        Some(Abbruch::Anlauf) => 4,
+        None => 1,
+    };
+    ende(code, &e)
+}
 fn bilanz() -> io::Result<bool> {
     let mut c = gpuschlopf::Client::connect(&gpuschlopf::home()?)?;
     let lage = c
@@ -46,14 +75,6 @@ fn bilanz() -> io::Result<bool> {
 fn run() -> io::Result<bool> {
     if std::env::args().nth(1).as_deref() == Some("--bilanz") {
         return bilanz();
-    }
-    if std::env::args().nth(1).as_deref() == Some("--dienst") {
-        let mut s = nv::Session::open().map_err(io::Error::other)?;
-        return gpuschlopf::serve(gpuschlopf::home()?, move || {
-            s.refresh();
-            s.sensors()
-        })
-        .map(|_| true);
     }
     let started = Instant::now();
     #[cfg(windows)]
@@ -192,6 +213,9 @@ fn run() -> io::Result<bool> {
     Ok(complete)
 }
 fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("--dienst") {
+        return dienst();
+    }
     match run() {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,

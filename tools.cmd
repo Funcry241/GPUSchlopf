@@ -2,7 +2,6 @@
 setlocal
 cd /d "%~dp0"
 cargo build --release --locked || exit /b 1
-cargo build --release --locked --example papier || exit /b 1
 cargo build --release --locked --example pruefung || exit /b 1
 if /I "%~1"=="pruefung" (
   cargo test --release --locked --test dienst warme_zusage -- --nocapture || exit /b 1

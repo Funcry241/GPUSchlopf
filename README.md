@@ -1,4 +1,4 @@
-# GPUSchlopf r15
+# GPUSchlopf r16
 
 [Probelauf](LIESMICH.txt) · r15 enthält ausschließlich Quellcode, Buildskripte und Dokumentation. Dienst starten.cmd baut vor dem Start lokal im optimierten Release-Profil.
 
@@ -29,7 +29,7 @@ Die Probe startet eigene kurzlebige Testprozesse mit getrenntem Speicherbuch. Si
 .\target\release\gpuschlopf.exe --dienst
 ~~~
 
-Der Benutzerprozess bleibt bis Strg+C aktiv. Keine Installation oder automatische Anmeldung. [Schnittstelle, Modellbudget und Papieradapter](DIENST.md). Projekte können die Bibliothek über einen lokalen Cargo-Pfad einbinden. Der Dienst arbeitet nur für verbundene Projekte. Bestehende GPU-Anwendungen laufen unverändert weiter.
+Der Benutzerprozess bleibt bis Strg+C aktiv. Keine Installation oder automatische Anmeldung. Ein Projekt kann ihn auch selbst starten, die Rückgabewerte stehen in [DIENST.md](DIENST.md). [Schnittstelle und Modellbudget](DIENST.md). Projekte können die Bibliothek über einen lokalen Cargo-Pfad einbinden. Der Dienst arbeitet nur für verbundene Projekte. Bestehende GPU-Anwendungen laufen unverändert weiter.
 
 ## Diagnose ohne Dienst
 
@@ -142,7 +142,7 @@ Vier Messläufe je Revision in wechselnder Reihenfolge auf demselben Rechner. De
 
 ## DepotSchlopf und Ollama ab r12
 
-Der [Vertrag für Protokoll 4](DIENST.md) beschreibt die vier Aufrufe für einen getrennten Modellprozess. Bereits vorhandene Clients mit Protokoll 3 bleiben lauffähig. Das Beispiel papier ist weiterhin ein Client der älteren Version. Der neue Weg wird direkt in DepotSchlopf eingebunden.
+Der [Vertrag für Protokoll 4](DIENST.md) beschreibt die vier Aufrufe für einen getrennten Modellprozess. Bereits vorhandene Clients mit Protokoll 3 bleiben lauffähig. DepotSchlopf bindet den neuen Weg direkt ein. Das frühere Beispiel papier ist ab r16 entfernt.
 
 Unter Windows vergleicht der folgende Befehl r14 und r15 mit denselben simulierten Messwerten, je zweimal in umgekehrter Reihenfolge. Zuerst prüft eine simulierte Stunde mit konkurrierenden Modellprozessen die tatsächlich gewährten Arbeitssekunden. Pro Durchlauf misst er 2.000 Paare aus rechnen und fertig sowie 200 Platzanfragen. Keine Inferenz, keine Installation und keine Änderung am laufenden Dienst.
 

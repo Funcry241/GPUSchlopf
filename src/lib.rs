@@ -389,23 +389,68 @@ fn watch(core: &Shared, id: u64) {
         }
     });
 }
-pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<()> {
-    fs::create_dir_all(&dir)?;
+/// Warum `serve` nicht in Betrieb ging. Für Projekte, die den Dienst selbst
+/// starten und daran entscheiden, ob ein neuer Start sinnvoll ist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Abbruch {
+    /// Eine andere Instanz hält die Sperre. Nichts zu tun.
+    LaeuftBereits,
+    /// Keine oder mehr als zehn Karten. Ein neuer Start ändert daran nichts.
+    KeineKarte,
+    /// Datenbestand, Rechte oder Pipe. Erst nach Klärung neu starten.
+    Anlauf,
+}
+#[derive(Debug)]
+struct Startfehler(Abbruch, String);
+impl std::fmt::Display for Startfehler {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+impl std::error::Error for Startfehler {}
+fn startfehler(art: Abbruch) -> impl Fn(io::Error) -> io::Error {
+    move |e| io::Error::other(Startfehler(art, e.to_string()))
+}
+/// Grund eines Fehlers von `serve` vor Betriebsbeginn, `None` danach.
+pub fn abbruch(e: &io::Error) -> Option<Abbruch> {
+    e.get_ref()?.downcast_ref::<Startfehler>().map(|s| s.0)
+}
+pub fn serve(dir: PathBuf, sense: impl FnMut() -> Vec<Card>) -> io::Result<()> {
+    let anlauf = startfehler(Abbruch::Anlauf);
+    fs::create_dir_all(&dir).map_err(&anlauf)?;
     let lock = File::options()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(dir.join("dienst"))?;
-    lock.try_lock().map_err(io::Error::other)?;
+        .open(dir.join("dienst"))
+        .map_err(&anlauf)?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => {
+            return Err(startfehler(Abbruch::LaeuftBereits)(io::Error::other(
+                "GPUSchlopf läuft bereits",
+            )))
+        }
+        Err(fs::TryLockError::Error(e)) => return Err(anlauf(e)),
+    }
+    betrieb(dir, sense, lock)
+}
+fn betrieb(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>, _lock: File) -> io::Result<()> {
+    let anlauf = startfehler(Abbruch::Anlauf);
     let epoch = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos() as u64;
     let name = format!("gpuschlopf-{epoch}");
     let listener = ListenerOptions::new()
-        .name(name.clone().to_ns_name::<GenericNamespaced>()?)
-        .create_sync()?;
-    for f in fs::read_dir(&dir)?.flatten() {
+        .name(
+            name.clone()
+                .to_ns_name::<GenericNamespaced>()
+                .map_err(&anlauf)?,
+        )
+        .create_sync()
+        .map_err(&anlauf)?;
+    for f in fs::read_dir(&dir).map_err(&anlauf)?.flatten() {
         if f.file_name().to_string_lossy().starts_with("lage-") {
             let _ = fs::remove_file(f.path());
         }
@@ -414,16 +459,19 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
         .create_new(true)
         .read(true)
         .write(true)
-        .open(dir.join(format!("lage-{epoch}")))?;
-    file.set_len(SIZE as u64)?;
+        .open(dir.join(format!("lage-{epoch}")))
+        .map_err(&anlauf)?;
+    file.set_len(SIZE as u64).map_err(&anlauf)?;
     // Genau ein Schreiber unter der Instanzsperre, separate Datei je Start.
-    let mut map = unsafe { MmapMut::map_mut(&file)? };
-    let mut book = ledger::Ledger::open(&dir)?;
-    book.reap()?;
+    let mut map = unsafe { MmapMut::map_mut(&file).map_err(&anlauf)? };
+    let mut book = ledger::Ledger::open(&dir).map_err(&anlauf)?;
+    book.reap().map_err(&anlauf)?;
     let stamp = now();
     let cards = sense();
     if cards.len() > 10 || cards.is_empty() {
-        return Err(io::Error::other("1 bis 10 Karten erwartet"));
+        return Err(startfehler(Abbruch::KeineKarte)(io::Error::other(
+            "1 bis 10 Karten erwartet",
+        )));
     }
 
     book.plan.messen(&cards);
@@ -445,7 +493,7 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
     for id in owners {
         watch(&shared, id);
     }
-    fs::write(dir.join("adresse"), name)?;
+    fs::write(dir.join("adresse"), name).map_err(&anlauf)?;
     thread::spawn(move || {
         for (i, conn) in listener.incoming().enumerate() {
             if let Ok(s) = conn {
