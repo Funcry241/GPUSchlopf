@@ -3,6 +3,8 @@ mod baum;
 mod boot;
 mod budget;
 mod diagnose;
+#[cfg(windows)]
+mod kanal;
 mod learn;
 mod ledger;
 pub mod leitung;
@@ -93,7 +95,9 @@ fn publish(m: &mut MmapMut, cards: &[Card], stamp: u64, book: &ledger::Ledger) {
     a[0].fetch_add(1, SeqCst);
 }
 pub struct Client {
-    stream: Stream,
+    stream: Option<Stream>,
+    #[cfg(windows)]
+    kanal: Option<kanal::Kanal>,
     map: Mmap,
     guard: Option<File>,
     path: PathBuf,
@@ -110,11 +114,21 @@ impl Client {
     fn verbinden(dir: &Path, lesen: bool) -> io::Result<Self> {
         let name = fs::read_to_string(dir.join("adresse"))?;
         let mut stream = Stream::connect(name.to_ns_name::<GenericNamespaced>()?)?;
-        write(&mut stream, [0, VERSION, 0, 0, 0, 0, 0, 0])?;
+        #[cfg(windows)]
+        let angebot = if lesen { 0 } else { kanal::KENNUNG };
+        #[cfg(not(windows))]
+        let angebot = 0;
+        write(&mut stream, [0, VERSION, angebot, 0, 0, 0, 0, 0])?;
         let reply = read(&mut stream)?;
         if reply[1] != VERSION {
             return Err(io::Error::other("Protokollversion"));
         }
+        #[cfg(windows)]
+        let kanal = if lesen {
+            None
+        } else {
+            kanal::client(&mut stream, reply)?
+        };
         let file = File::open(dir.join(format!("lage-{}", reply[2])))?;
         if file.metadata()?.len() != SIZE as u64 {
             return Err(io::Error::other("Lagegröße"));
@@ -122,7 +136,9 @@ impl Client {
         // Datei mit fester Länge pro Dienstgeneration, nur lesend geöffnet.
         let map = unsafe { Mmap::map(&file)? };
         Ok(Self {
-            stream,
+            stream: Some(stream),
+            #[cfg(windows)]
+            kanal,
             map,
             guard: if lesen {
                 None
@@ -132,6 +148,11 @@ impl Client {
             path: dir.join(format!("client-{}", reply[3])),
             active: false,
         })
+    }
+    /// Zeigt den tatsächlich vereinbarten Transport an.
+    #[cfg(windows)]
+    pub fn ereigniskanal(&self) -> bool {
+        self.kanal.is_some() && self.stream.is_some()
     }
     /// Messzeit, Anzahl, dann je sechs Worte PCI, gesamt, frei, Last, Anzeige, vorgemerkt.
     pub fn snapshot(&self) -> Option<[u64; 63]> {
@@ -152,12 +173,21 @@ impl Client {
         if self.guard.is_none() && !lesend(frame[0]) {
             return Err(io::Error::other("Nur lesende Verbindung"));
         }
+        let stream = self.stream.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
         let before = self.active;
         if frame[0] == 2 {
             self.active = true
         }
-        write(&mut self.stream, frame)?;
-        let r = read(&mut self.stream)?;
+        #[cfg(windows)]
+        let result = match &mut self.kanal {
+            Some(k) => k.ruf(frame),
+            None => write(stream, frame).and_then(|_| read(stream)),
+        };
+        #[cfg(not(windows))]
+        let result = write(stream, frame).and_then(|_| read(stream));
+        let r = result.inspect_err(|_| {
+            self.stream.take();
+        })?;
         if frame[0] == 2 {
             self.active = before || r[0] == 0
         }
@@ -235,7 +265,11 @@ impl Client {
         self.call([3, 0, 0, 0, 0, 0, 0, 0])
     }
     pub fn resume(&mut self, duration_ms: u64) -> io::Result<Frame> {
-        self.call([7, 0, 0, 0, 0, duration_ms, 0, 0])
+        #[cfg(windows)]
+        let messen = u64::from(self.ereigniskanal());
+        #[cfg(not(windows))]
+        let messen = 0;
+        self.call([7, 0, 0, 0, 0, duration_ms, 0, messen])
     }
     pub fn warm(&mut self) -> io::Result<Frame> {
         self.call([4, 0, 0, 0, 0, 0, 0, 0])
@@ -386,19 +420,39 @@ fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
     if h[0] != 0 || !(VERSION..=4).contains(&version) {
         return Ok(());
     }
+    #[cfg(windows)]
+    if version == VERSION && h[2] == kanal::KENNUNG && kanal::dienst(&mut s, id, epoch, &core)? {
+        return Ok(());
+    }
     write(&mut s, [0, version, epoch, id, 0, 0, 0, 0])?;
+    bedienen(&mut s, id, version, core)
+}
+trait Transport {
+    fn empfang(&mut self) -> io::Result<Frame>;
+    fn sende(&mut self, r: Frame) -> io::Result<()>;
+}
+impl Transport for Stream {
+    fn empfang(&mut self) -> io::Result<Frame> {
+        read(self)
+    }
+    fn sende(&mut self, r: Frame) -> io::Result<()> {
+        write(self, r)
+    }
+}
+fn bedienen(s: &mut impl Transport, id: u64, version: u64, core: Shared) -> io::Result<()> {
     let (ack, rx) = mpsc::sync_channel(1);
     let mut nutzung = Nutzung::Leser;
-    while let Ok(f) = read(&mut s) {
+    while let Ok(f) = s.empfang() {
         if f[0] == 0 {
             break;
         }
         if !erlaubt(version, f[0]) {
-            if write(&mut s, [1, 0, 0, 0, 0, 0, 0, 0]).is_err() {
+            if s.sende([1, 0, 0, 0, 0, 0, 0, 0]).is_err() {
                 break;
             }
             continue;
         }
+        let warm = (f[0] == 7 && f[7] == 1).then(std::time::Instant::now);
         nutzung = nutzung.mit(f[0]);
         let result = {
             let mut c = core.lock().map_err(|_| io::Error::other("Planer"))?;
@@ -411,14 +465,17 @@ fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
                 }
             }
         };
-        let reply = match result {
+        let mut reply = match result {
             Some(r) => r,
             None => rx.recv().map_err(io::Error::other)?,
         };
         if f[0] == 11 && reply[0] == 0 {
             watch(&core, id);
         }
-        if write(&mut s, reply).is_err() {
+        if let Some(t) = warm.filter(|_| reply[0] == 0) {
+            reply[7] = t.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+        }
+        if s.sende(reply).is_err() {
             break;
         }
     }

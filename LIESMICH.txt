@@ -1,10 +1,10 @@
-GPUSchlopf r17 – Einzeltest unter Windows x64
+GPUSchlopf r18 – Einzeltest unter Windows x64
 
 Nur Quellcode. Git, Rust Stable für MSVC und die C++-Buildtools mit
 Windows SDK müssen installiert sein. Der Bau erfolgt lokal.
-Für den Wechsel auf r17 zuerst laufende Modellaufträge abschließen und
+Für den Wechsel auf r18 zuerst laufende Modellaufträge abschließen und
 den bisherigen Dienst beenden. Im Repository Dienst starten.cmd öffnen.
-Einen bereits laufenden r17-Dienst offen lassen.
+Einen bereits laufenden r18-Dienst offen lassen.
 
 Papierlauf.cmd im selben Ordner startet den mit Satzmaus in Beitrag 34
 abgestimmten Einzeltest. DepotSchlopf vorher regulär schließen, auch
