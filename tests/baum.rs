@@ -19,7 +19,9 @@ fn warten(mut bereit: impl FnMut() -> bool) {
     }
 }
 fn start(dir: &Path, rolle: &str) -> Child {
+    use std::os::windows::process::CommandExt;
     Command::new(std::env::current_exe().unwrap())
+        .creation_flags(0x0800_0000)
         .args(["--exact", "helfer", "--nocapture"])
         .env("GPU_BAUM_DIR", dir)
         .env("GPU_BAUM_ROLLE", rolle)
@@ -58,11 +60,21 @@ fn kind_haelt_platz_und_vorhandenes_kind_verhindert_zusage() {
         })
     });
     warten(|| fs::read(dir.join("adresse")).is_ok_and(|v| !v.is_empty()));
-    let c = Client::connect(&dir).unwrap();
+    let mut c = Client::connect(&dir).unwrap();
     for vorher in [false, true] {
         let mut p = Platz::anfragen(&d, &[20480]).unwrap();
         let mut server = start(&d, "server");
+        thread::sleep(Duration::from_millis(300));
         if !vorher {
+            assert_eq!(
+                p.rechnen(5, Duration::from_secs(92), Duration::from_secs(10)),
+                Err(Absage::Ungueltig)
+            );
+            let meldung = c.modelldiagnose().unwrap().unwrap();
+            assert!(meldung.contains("Bestätigte Speicherplätze 1"));
+            assert!(meldung.contains("0 Rechenzusagen"));
+            assert!(meldung.contains("kein aktiver Modellprozess"));
+            assert_eq!(c.modelldiagnose().unwrap().unwrap(), meldung);
             p.besitzer(server.id()).unwrap();
             p.rechnen(7, Duration::from_secs(92), Duration::from_secs(1))
                 .unwrap();
@@ -71,9 +83,17 @@ fn kind_haelt_platz_und_vorhandenes_kind_verhindert_zusage() {
         warten(|| d.join("lebt").exists());
         if vorher {
             assert_eq!(p.besitzer(server.id()), Err(Absage::Ungueltig));
+            assert!(c.modelldiagnose().unwrap().unwrap().contains("Kindprozess"));
         }
         server.kill().unwrap();
         server.wait().unwrap();
+        if !vorher {
+            p.fertig().unwrap();
+            assert_eq!(
+                p.rechnen(8, Duration::from_secs(10), Duration::from_secs(1)),
+                Err(Absage::Ungueltig)
+            );
+        }
         drop(p);
         if !vorher {
             thread::sleep(Duration::from_millis(300));

@@ -1,5 +1,13 @@
 //! Ein Job je gemeldetem Windows-Modellserver. Kein Beenden fremder Prozesse.
 use std::io;
+#[derive(Debug)]
+pub(crate) struct KindAusserhalb;
+impl std::fmt::Display for KindAusserhalb {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Kind außerhalb des Jobs")
+    }
+}
+impl std::error::Error for KindAusserhalb {}
 
 #[cfg(not(windows))]
 pub struct Baum(u32, u64);
@@ -10,6 +18,9 @@ impl Baum {
     }
     pub fn wieder(pid: u32, start: u64) -> io::Result<Self> {
         Self::neu(pid, start)
+    }
+    pub fn server_aktiv(&self) -> bool {
+        crate::prozess::start(self.0).ok().flatten() == Some(self.1)
     }
     pub fn leer(&self) -> bool {
         !crate::prozess::lebt(self.0, self.1)
@@ -27,11 +38,11 @@ mod win {
     use super::*;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows::{
-        core::{BOOL, HSTRING},
+        core::{BOOL, HSTRING, PWSTR},
         Win32::{
             Foundation::{
                 DuplicateHandle, DUPLICATE_HANDLE_OPTIONS, ERROR_INVALID_PARAMETER,
-                ERROR_NO_MORE_FILES, HANDLE, WAIT_OBJECT_0,
+                ERROR_NO_MORE_FILES, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
             },
             System::{
                 Diagnostics::ToolHelp::{
@@ -39,16 +50,18 @@ mod win {
                     TH32CS_SNAPPROCESS,
                 },
                 JobObjects::*,
+                SystemInformation::GetSystemDirectoryW,
                 Threading::{
-                    GetCurrentProcess, OpenProcess, WaitForSingleObject, INFINITE,
-                    PROCESS_DUP_HANDLE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
-                    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+                    GetCurrentProcess, OpenProcess, QueryFullProcessImageNameW,
+                    WaitForSingleObject, INFINITE, PROCESS_DUP_HANDLE, PROCESS_NAME_WIN32,
+                    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SYNCHRONIZE,
+                    PROCESS_TERMINATE,
                 },
             },
         },
     };
 
-    pub struct Baum(OwnedHandle);
+    pub struct Baum(OwnedHandle, Option<OwnedHandle>);
     fn fehler(e: windows::core::Error) -> io::Error {
         io::Error::other(e.to_string())
     }
@@ -69,6 +82,40 @@ mod win {
             }
         }
     }
+    // Windows hängt jedem Konsolenprogramm mit eigener Konsole, auch bei
+    // CREATE_NO_WINDOW, ein conhost.exe an. Es belegt keinen Grafikspeicher.
+    // Nur das Original aus System32 zählt.
+    fn konsole(entry: &PROCESSENTRY32W, p: &OwnedHandle) -> bool {
+        if std::env::var_os("DIAG_ALT").is_some() {
+            return false;
+        }
+        let ende = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(0);
+        if !String::from_utf16_lossy(&entry.szExeFile[..ende]).eq_ignore_ascii_case("conhost.exe") {
+            return false;
+        }
+        let mut system = [0u16; 260];
+        let mut bild = [0u16; 1024];
+        let mut len = bild.len() as u32;
+        // SAFETY: Beschreibbare Puffer mit passender Länge, lebender Prozessgriff.
+        let n = unsafe {
+            if QueryFullProcessImageNameW(
+                HANDLE(p.as_raw_handle()),
+                PROCESS_NAME_WIN32,
+                PWSTR(bild.as_mut_ptr()),
+                &mut len,
+            )
+            .is_err()
+            {
+                return false;
+            }
+            GetSystemDirectoryW(Some(&mut system)) as usize
+        };
+        if n == 0 || n >= system.len() {
+            return false;
+        }
+        let soll = format!("{}\\conhost.exe", String::from_utf16_lossy(&system[..n]));
+        String::from_utf16_lossy(&bild[..len as usize]).eq_ignore_ascii_case(&soll)
+    }
     impl Baum {
         fn handle(&self) -> HANDLE {
             HANDLE(self.0.as_raw_handle())
@@ -87,9 +134,9 @@ mod win {
             }
             // SAFETY: Kein Abbruchlimit, keine vererbbaren Griffe. Die Zuweisung gilt
             // vor dem ersten Rechenauftrag. Der Servergriff verhindert PID-Verwechslung.
-            let job = unsafe {
+            let mut job = unsafe {
                 let j = CreateJobObjectW(None, &name(pid, start)).map_err(fehler)?;
-                let job = Self(OwnedHandle::from_raw_handle(j.0));
+                let job = Self(OwnedHandle::from_raw_handle(j.0), None);
                 if !job.enthaelt(&server)? {
                     AssignProcessToJobObject(j, HANDLE(server.as_raw_handle())).map_err(fehler)?
                 }
@@ -111,6 +158,12 @@ mod win {
                 )
             }
             .map_err(fehler)?;
+            // Nur ein Wartegriff bleibt beim Dienst. Der ursprüngliche Griff und
+            // die erneute Startzeitprüfung sichern die Identität während der Übergabe.
+            // SAFETY: Eigener, nicht vererbbarer Griff, nur SYNCHRONIZE.
+            let wait = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }.map_err(fehler)?;
+            // SAFETY: Einmalige Übernahme des eben geöffneten Prozessgriffs.
+            job.1 = Some(unsafe { OwnedHandle::from_raw_handle(wait.0) });
             if crate::prozess::start(pid)? != Some(start) {
                 return Err(io::Error::other("Server beendet"));
             }
@@ -139,8 +192,8 @@ mod win {
                                 Ok(None) => false,
                                 Err(_) => true,
                             };
-                            if jung && !self.enthaelt(&child)? {
-                                return Err(io::Error::other("Kind außerhalb des Jobs"));
+                            if jung && !self.enthaelt(&child)? && !konsole(&entry, &child) {
+                                return Err(io::Error::other(KindAusserhalb));
                             }
                         }
                     }
@@ -156,7 +209,15 @@ mod win {
         pub fn wieder(pid: u32, start: u64) -> io::Result<Self> {
             // SAFETY: JOB_OBJECT_QUERY. Ein fehlender Griff ist kein Leerbeleg.
             let h = unsafe { OpenJobObjectW(0x0004, false, &name(pid, start)) }.map_err(fehler)?;
-            Ok(Self(unsafe { OwnedHandle::from_raw_handle(h.0) }))
+            Ok(Self(unsafe { OwnedHandle::from_raw_handle(h.0) }, None))
+        }
+        // Nach Neustart zählt nur das Jobende für die Freigabe. Alte
+        // Verbindungen dürfen keine neue Rechenzeit mehr erhalten.
+        pub fn server_aktiv(&self) -> bool {
+            self.1.as_ref().is_some_and(|p| {
+                // SAFETY: Gültiger Griff auf genau diesen Prozess, kein Warten.
+                unsafe { WaitForSingleObject(HANDLE(p.as_raw_handle()), 0) == WAIT_TIMEOUT }
+            })
         }
         pub fn leer(&self) -> bool {
             let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
@@ -299,10 +360,12 @@ mod win {
         }
         println!("DIAG Waisen {waisen}, davon nicht zu oeffnen: {zu}");
         for (name, flags, warten, anzahl) in [
-            ("geerbte Konsole, sofort", 0u32, 0u64, 4000),
-            ("CREATE_NO_WINDOW, sofort", 0x0800_0000, 0, 300),
-            ("CREATE_NO_WINDOW, nach 100 ms", 0x0800_0000, 100, 30),
-            ("DETACHED_PROCESS, nach 100 ms", 0x0000_0008, 100, 30),
+            ("NO_WINDOW 0 ms", 0x0800_0000u32, 0u64, 100),
+            ("NO_WINDOW 5 ms", 0x0800_0000, 5, 60),
+            ("NO_WINDOW 10 ms", 0x0800_0000, 10, 60),
+            ("NO_WINDOW 20 ms", 0x0800_0000, 20, 60),
+            ("NO_WINDOW 50 ms", 0x0800_0000, 50, 60),
+            ("NO_WINDOW 1000 ms", 0x0800_0000, 1000, 10),
         ] {
             let mut arten = std::collections::BTreeMap::<String, u32>::new();
             for _ in 0..anzahl {

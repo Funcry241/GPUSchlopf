@@ -112,3 +112,54 @@ Ein Projekt darf `gpuschlopf.exe --dienst` selbst starten, ohne Konsolenfenster 
 | 4 | Start gescheitert: Datenbestand, Rechte oder Pipe | nein, stderr anzeigen und klären lassen |
 
 Ein Abbruch durch panic hat einen anderen Rückgabewert und gilt wie 1. Ein einzelner Client kann den Dienst nicht mehr anhalten. Rahmen mit falschen Werten oder ohne Sperrdatei werden abgelehnt. Nur Fehler beim Schreiben der Bücher halten ihn an.
+
+### Modellprozesse in der Bilanz
+
+`--bilanz` zeigt zusätzlich die seit Dienststart bestätigten Speicherplätze,
+Prozessanmeldungen, Rechenzusagen und Abschlüsse aller Protokoll-4-Clients.
+Ein Platz kann mehrere Rechenschritte haben. Eine Zusage belegt noch keine
+Modellantwort. Bei Ablehnungen steht der letzte Grund unter den Summen.
+Nur eine gestiegene Ablehnungszahl belegt eine neue Ablehnung. Bei parallelen
+Clients ist keine Zuordnung zu einem einzelnen Projekt möglich. Verbindungen,
+die vor einer Entscheidung abbrechen, erscheinen nicht als Ablehnung.
+
+Protokoll 3, Aufruf 16, liefert Status, vier Erfolgszähler in der Reihenfolge
+10 bis 13, Ablehnungszahl, zuletzt abgelehnten Aufruf und Grund. Ältere
+Dienste kennen diesen optionalen Aufruf nicht. Die Antwort an Modellclients
+bleibt unverändert. Die Zähler liegen nur im Arbeitsspeicher. Das Auslesen
+startet weder eine Treibermessung noch ein Modell.
+
+### r18 · Windows-Ereigniskanal für Protokoll 3
+
+Client und Dienst signalisieren ihre Unterstützung über das dritte Wort im
+Gruß und das fünfte Wort in der Antwort (0x475055180002). Die beiden folgenden
+Worte enthalten die gemeinsame Objektkennung. Erst eine beidseitige Bestätigung
+über die Pipe schaltet um. Scheitert der Aufbau vor der Umschaltung, handeln
+beide Seiten die Pipe aus. Ohne gemeinsames Angebot läuft der alte Ablauf.
+
+Jede Verbindung hat einen eigenen 64-Byte-Rahmen mit vorangestellter Folgenummer
+und einem Zustandswort. Der Client prüft bei den kurzen Aufrufen 2, 4, 5 und 7
+die Antwort bis zu 25 µs aktiv, beim Aufwecken (7) bis zu 50 µs. Danach wartet er auf das Ereignis. Ein atomarer
+Wechsel entscheidet, ob ein Wecksignal nötig ist. Die übrigen Aufrufe warten sofort.
+Bei Zusage und Freigabe sind bis zu 50 µs aktive Wartezeit vorgesehen,
+bei Wiederaufnahme und Warmmeldung bis zu 75 µs. Das entspricht bei 100
+Zyklen pro Sekunde bis zu 0,75 Prozent eines Kerns ohne Betriebssystemkosten.
+Beim Ereigniskanal fordert resume mit Wort 7 gleich 1 die Dauer im Dienst an.
+Antwortwort 7 liefert bei Erfolg die Nanosekunden vom gelesenen Rahmen
+bis vor die Rückgabe, inklusive Sperren, Buchung und ggf. Sensorwartezeit.
+Die Probe zieht diese Dauer für jede Anfrage einzeln von der Gesamtdauer ab.
+Der Rest enthält Clientarbeit, Transport und Wartezeiten an den Übergängen.
+Die Gegenseite prüft die Nummer nach jedem Wecken. Es gibt höchstens eine offene
+Anfrage. Die Pipe bleibt als unabhängige Abbruchmeldung offen. Ein zusätzlicher
+Thread pro aktiver Verbindung wartet ohne Abfragetakt. Bei ausbleibender Antwort
+nach drei Sekunden oder falscher Folge wird die Verbindung unbrauchbar.
+Unklare Anfragen werden nie automatisch wiederholt. Bei unklarer Zusage bleibt
+die Prozesssperre wie bisher erhalten. Die Freigabe erfordert weiter die bestätigte
+Buchung. Die alte Leitung für getrennte Modellprozesse bleibt unverändert.
+
+Das Zeitbuch reserviert in r18 bei Bedarf 16 KiB durch einen Nullblock.
+Jede Buchung wird weiterhin separat und vor der Antwort geschrieben.
+Ein unvollständiges Ende ohne Zeilenumbruch wird wie in r17 verworfen.
+Das gilt auch für den Nullrest nach einem Prozessabbruch. Beim regulären
+Schließen wird der ungenutzte Rest gekürzt. Diese Zusage bezieht sich auf
+Dienstabbrüche. Sie garantiert keine Speicherung bei Stromausfall.

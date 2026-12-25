@@ -55,7 +55,7 @@ fn dienst() -> ExitCode {
     ende(code, &e)
 }
 fn bilanz() -> io::Result<bool> {
-    let mut c = gpuschlopf::Client::connect(&gpuschlopf::home()?)?;
+    let mut c = gpuschlopf::Client::beobachten(&gpuschlopf::home()?).map_err(|e|io::Error::new(e.kind(),format!("GPUSchlopf-Dienst nicht erreichbar. Dienstfenster prüfen, bei Bedarf Dienst starten.cmd öffnen. ({e})")))?;
     let lage = c
         .snapshot()
         .ok_or_else(|| io::Error::other("Lage gerade in Änderung"))?;
@@ -68,6 +68,11 @@ fn bilanz() -> io::Result<bool> {
             format!("{:.1} %", summe as f64 / n as f64).replace('.', ",")
         };
         writeln!(out,"PCI {bus:08x} · Last {mittel} ({n} Werte) · {zahl} Zusagen · {wechsel} Modellwechsel · Zusatzzeit zugesagt {}",Zeit(extra.saturating_mul(1000))).unwrap();
+    }
+    match c.modelldiagnose() {
+        Ok(Some(text)) => writeln!(out, "{text}").unwrap(),
+        Ok(None) => out.push_str("Modell-Diagnose im laufenden Dienst nicht verfügbar.\n"),
+        Err(e) => writeln!(out, "Modell-Diagnose nicht abrufbar · {e}").unwrap(),
     }
     send(&out)?;
     Ok(true)

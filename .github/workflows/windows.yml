@@ -6,7 +6,7 @@ permissions:
 jobs:
   diagnose:
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     defaults:
       run:
         shell: cmd
@@ -16,4 +16,18 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
       - run: rustup override set stable
-      - run: cargo test --release --locked --lib diagnose_anmeldung -- --nocapture --test-threads=1
+      - name: r18 unveraendert
+        run: |
+          set DIAG_ALT=1
+          cargo test --release --locked --lib diagnose_anmeldung -- --nocapture --test-threads=1
+      - name: r18 mit Ausnahme
+        run: cargo test --release --locked --lib diagnose_anmeldung -- --nocapture --test-threads=1
+      - name: Ganzer Dienst, Server und Kind ohne Fenster
+        run: cargo test --release --locked --test baum -- --nocapture
+      - name: Alter Stand scheitert am selben Test
+        continue-on-error: true
+        run: |
+          set DIAG_ALT=1
+          cargo test --release --locked --test baum -- --nocapture
+      - name: Stundenvergleich 15 mal
+        run: for /L %%i in (1,1,15) do cargo test --release --locked --lib stundenvergleich -- --nocapture 2>&1 | findstr /C:"DIAG" /C:"left:" /C:"test result"

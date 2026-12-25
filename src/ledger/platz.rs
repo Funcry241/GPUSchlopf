@@ -29,6 +29,9 @@ impl Platz {
         self.pid != 0 && prozess::lebt(self.pid, self.start)
     }
 }
+fn ablehnung(grund: u64) -> Frame {
+    [grund, 0, 0, 0, 0, 0, 0, 0]
+}
 const FALSCH: Frame = [1, 0, 0, 0, 0, 0, 0, 0];
 const BELEGT: Frame = [2, 0, 0, 0, 0, 0, 0, 0];
 const VORRANG: Frame = [4, 0, 0, 0, 0, 0, 0, 0];
@@ -86,18 +89,13 @@ pub(super) fn laden(dir: &Path) -> io::Result<HashMap<u64, Platz>> {
     }
     let path = dir.join("platzbuch");
     if path.try_exists()? {
-        let data = fs::read(path)?;
-        // Erst nach vollständigem Schreiben geht die Antwort an den Client.
-        for row in data.as_chunks::<64>().0 {
-            let [id, bus, mib, pid, start, modell, seit, uhr] = std::array::from_fn(|i| {
-                u64::from_le_bytes(row[i * 8..i * 8 + 8].try_into().unwrap())
-            });
+        buch_lesen(&path, |[id, bus, mib, pid, start, modell, seit, uhr]| {
             if id == 0 {
                 return Err(io::Error::other("Ungültige Platzkennung"));
             }
             if [bus, mib, pid, start, modell, seit, uhr] == [0; 7] {
                 plaetze.remove(&id);
-                continue;
+                return Ok(());
             }
             if bus == 0 || mib == 0 || pid == 0 {
                 return Err(io::Error::other("Platzbuch beschädigt"));
@@ -116,7 +114,8 @@ pub(super) fn laden(dir: &Path) -> io::Result<HashMap<u64, Platz>> {
                     ..Default::default()
                 },
             );
-        }
+            Ok(())
+        })?;
     }
     Ok(plaetze)
 }
@@ -281,13 +280,23 @@ impl Ledger {
                     || (p.pid != 0 && !self.leer(id))
                     || self.plaetze.values().any(|other| other.pid == pid)
                 {
-                    return Ok(FALSCH);
+                    return Ok(ablehnung(diagnose::KONFLIKT));
                 }
                 let Ok(Some(start)) = prozess::start(pid) else {
-                    return Ok(FALSCH);
+                    return Ok(ablehnung(diagnose::KEIN_PROZESS));
                 };
-                let Ok(job) = baum::Baum::neu(pid, start) else {
-                    return Ok(FALSCH);
+                let job = match baum::Baum::neu(pid, start) {
+                    Ok(job) => job,
+                    Err(e)
+                        if e.get_ref()
+                            .is_some_and(|inner| inner.is::<baum::KindAusserhalb>()) =>
+                    {
+                        return Ok(ablehnung(diagnose::KIND))
+                    }
+                    Err(e) => {
+                        eprintln!("DIAG Baum {e}");
+                        return Ok(ablehnung(diagnose::BAUM));
+                    }
                 };
                 self.baeume.insert(id, std::sync::Arc::new(job));
                 (p.pid, p.start) = (pid, start);
@@ -301,8 +310,8 @@ impl Ledger {
                 if modell == 0 || mindest == 0 || mindest > wunsch.min(budget::LIMIT) {
                     return Ok(FALSCH);
                 }
-                if p.modell != 0 || !p.lebt() {
-                    return Ok(FALSCH);
+                if p.modell != 0 || !self.baeume.get(&id).is_some_and(|job| job.server_aktiv()) {
+                    return Ok(ablehnung(diagnose::INAKTIV));
                 }
                 // Ein nur bereitgehaltenes Modell rechnet nicht und sperrt niemanden.
                 let mut alt = self.items.values();
