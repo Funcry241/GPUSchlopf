@@ -43,7 +43,7 @@ pub struct Card {
     pub display: bool,
 }
 pub type Frame = [u64; 8];
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 fn read(s: &mut Stream) -> io::Result<Frame> {
     let mut b = [0; 64];
     s.read_exact(&mut b)?;
@@ -182,6 +182,11 @@ impl Client {
             0,
         ])
     }
+    pub fn external(&mut self, job: Job) -> io::Result<Frame> {
+        let mut f = job.frame();
+        f[7] = 1 << 63;
+        self.call(f)
+    }
     pub fn request(&mut self, job: Job) -> io::Result<Frame> {
         self.call(job.frame())
     }
@@ -253,13 +258,14 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
     file.set_len(SIZE as u64)?;
     // Genau ein Schreiber unter der Instanzsperre, separate Datei je Start.
     let mut map = unsafe { MmapMut::map_mut(&file)? };
+    let mut book = ledger::Ledger::open(&dir)?;
+    book.reap()?;
     let stamp = now();
     let cards = sense();
     if cards.len() > 10 || cards.is_empty() {
         return Err(io::Error::other("1 bis 10 Karten erwartet"));
     }
-    let mut book = ledger::Ledger::open(&dir)?;
-    book.reconcile(&cards)?;
+
     publish(&mut map, &cards, stamp, &book);
     let (tx, rx) = mpsc::channel::<Message>();
     let (ask, requests) = mpsc::sync_channel(1);
@@ -279,14 +285,14 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
                 stamp = when;
                 cards = measure;
                 sampled = started;
-                if cards.len() > 10 || book.reconcile(&cards).is_err() {
+                if cards.len() > 10 {
                     break;
                 }
                 valid = true;
             } else {
                 let fresh = valid && sampled.elapsed() < std::time::Duration::from_millis(250);
                 if matches!(f[0], 1 | 3) || (f[0] == 2 && !fresh) {
-                    if pending.is_empty() && ask.send(()).is_err() {
+                    if pending.is_empty() && (book.reap().is_err() || ask.send(()).is_err()) {
                         break;
                     }
                     pending.push((id, f, ack));
@@ -295,7 +301,7 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
                 if matches!(f[0], 0 | 5) {
                     valid = false
                 }
-                let Ok(reply) = book.handle(id, f, &cards, now()) else {
+                let Ok(reply) = book.dispatch(id, f, &cards, stamp) else {
                     break;
                 };
                 if !matches!(f[0], 6 | 8 | 9) {
@@ -305,8 +311,7 @@ pub fn serve(dir: PathBuf, mut sense: impl FnMut() -> Vec<Card>) -> io::Result<(
                 continue;
             }
             for (p, q, answer) in pending.drain(..) {
-                let Ok(reply) = book.handle(p, q, &cards, if q[0] == 1 { stamp } else { now() })
-                else {
+                let Ok(reply) = book.dispatch(p, q, &cards, stamp) else {
                     return;
                 };
                 publish(&mut map, &cards, stamp, &book);

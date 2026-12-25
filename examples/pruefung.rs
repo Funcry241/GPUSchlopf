@@ -92,11 +92,16 @@ fn probe(exe: &Path, root: &Path) -> io::Result<()> {
         (slow as f64 - fast as f64) / 1e6
     );
     let mut grants = Vec::new();
+    let mut sync = Vec::new();
+    let mut rest = Vec::new();
     let mut total = Vec::new();
     for i in 1..=500 {
         let t = Instant::now();
         let r = c.reserve(0, 1, i, 1)?;
-        grants.push(t.elapsed().as_nanos());
+        let elapsed = t.elapsed().as_nanos();
+        grants.push(elapsed);
+        sync.push(r[7] as u128);
+        rest.push(elapsed.saturating_sub(r[7] as u128));
         assert_eq!(r[0], 0);
         assert_eq!(c.release()?[0], 0);
         total.push(t.elapsed().as_nanos());
@@ -106,7 +111,10 @@ fn probe(exe: &Path, root: &Path) -> io::Result<()> {
         &mut grants,
         100000,
     );
+    stats("Davon Zeitbuch und Zusagedatei", &mut sync, 0);
+    stats("Übrige Anfragezeit", &mut rest, 0);
     stats("Zusage und Freigabe", &mut total, 100000);
+    println!("Für 1 Prozent Verwaltung bei 10 ms Arbeit mindestens {} Aufträge je Stapel (rechnerisch bei p99)",total[494].div_ceil(100000));
     let s = c.snapshot().unwrap();
     let row = s[2..]
         .as_chunks::<6>()

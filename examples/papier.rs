@@ -83,7 +83,7 @@ fn main() -> io::Result<()> {
     let start = Instant::now();
     let mut client = Client::connect(&home()?)?;
     unloaded(&path, model)?;
-    let r = client.request(job)?;
+    let r = client.external(job)?;
     if r[0] != 0 || r[1] != bus || r[4].saturating_sub(now()) < 90000 {
         return Err(io::Error::other(format!(
             "Keine ausreichende Zusage (Status {})",

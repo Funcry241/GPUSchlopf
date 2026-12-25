@@ -94,7 +94,7 @@ Der erste beobachtete Start wird separat protokolliert. Er garantiert keinen
 kalten Betriebssystem-Cache. Dann folgen 20 Paare in wechselnder Reihenfolge.
 Die äußere Stoppuhr erfasst jeweils Programmstart bis zur vollständigen Antwort
 über eine Pipe sowie separat bis zum Prozessende. r3 baut NVML vor der Antwort
-ab, die aktuelle Fassung erst beim Beenden. Anschließend folgen 20 frische Anfragen in einer laufenden 
+ab, die aktuelle Fassung erst beim Beenden. Anschließend folgen 20 frische Anfragen in einer laufenden
 Sitzung mit jeweils 260 ms Abstand und direkt danach 20 Cache-Treffer. Die Pause
 liegt außerhalb der Messung. Die Gegenprobe ist ein r3-Neustart je Anfrage.
 Der Vergleich verlangt identische GPU-Namen und PCI-Adressen sowie Speicherwerte

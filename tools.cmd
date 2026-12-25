@@ -5,6 +5,7 @@ cargo build --release --locked || exit /b 1
 cargo build --release --locked --example papier || exit /b 1
 cargo build --release --locked --example pruefung || exit /b 1
 if /I "%~1"=="pruefung" (
+  cargo test --release --locked --test dienst warme_zusage -- --nocapture || exit /b 1
   target\release\examples\pruefung.exe target\release\gpuschlopf.exe || exit /b 1
   exit /b 0
 )

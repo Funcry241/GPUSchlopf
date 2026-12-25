@@ -50,3 +50,55 @@ fn gemeinsames_lagebild() {
     a.finish(Duration::from_millis(12)).unwrap();
     assert!(serve(dir.clone(), Vec::new).is_err());
 }
+#[test]
+#[cfg(not(debug_assertions))]
+fn warme_zusage() -> std::io::Result<()> {
+    use std::sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    };
+    use std::time::Instant;
+    let dir = std::env::temp_dir().join(format!("warm-{}-{}", std::process::id(), now()));
+    let path = dir.clone();
+    let free = Arc::new(AtomicU64::new(7000));
+    let sensor = free.clone();
+    thread::spawn(move || {
+        serve(path, move || {
+            vec![Card {
+                bus: 1,
+                free: sensor.load(Ordering::Acquire),
+                total: 8192,
+                ..Default::default()
+            }]
+        })
+        .unwrap();
+    });
+    for _ in 0..500 {
+        if std::fs::metadata(dir.join("adresse")).is_ok_and(|m| m.len() > 0) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let mut c = Client::connect(&dir)?;
+    assert_eq!(c.reserve(1, 1000, 111, 2000)?[0], 0);
+    free.store(6000, Ordering::Release);
+    assert_eq!(c.occupied()?[0], 0);
+    assert_eq!(c.warm()?[0], 0);
+    thread::sleep(Duration::from_millis(1020));
+    let mut samples = Vec::new();
+    for _ in 0..200 {
+        let t = Instant::now();
+        let reply = c.resume(10)?;
+        samples.push(t.elapsed().as_nanos());
+        assert_eq!(reply[0], 0);
+        assert_eq!(c.warm()?[0], 0);
+        thread::sleep(Duration::from_millis(11));
+    }
+    samples.sort_unstable();
+    println!(
+        "Warme Zusage · Median {} ns · p99 {} ns",
+        samples[99], samples[197]
+    );
+    c.release()?;
+    Ok(())
+}

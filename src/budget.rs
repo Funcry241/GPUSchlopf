@@ -5,6 +5,7 @@ pub const LIMIT: u64 = 180_000;
 pub struct Budget {
     history: HashMap<u64, Vec<(u64, u64)>>,
     log: File,
+    pub origin: u64,
 }
 impl Budget {
     pub fn open(dir: &Path) -> io::Result<Self> {
@@ -13,8 +14,35 @@ impl Budget {
         let mut b = Self {
             history: HashMap::new(),
             log,
+            origin: 0,
         };
-        for line in fs::read_to_string(&path)?.lines() {
+        let bytes = fs::read(&path)?;
+        let complete = bytes.iter().rposition(|b| *b == 10).map_or(0, |i| i + 1);
+        if complete < bytes.len() {
+            File::options()
+                .write(true)
+                .open(&path)?
+                .set_len(complete as u64)?
+        }
+        for line in std::str::from_utf8(&bytes[..complete])
+            .map_err(io::Error::other)?
+            .lines()
+        {
+            if let Some(extra) = line.strip_prefix("+ ") {
+                let (model, end) = extra
+                    .split_once(' ')
+                    .ok_or_else(|| io::Error::other("Zeitnachtrag"))?;
+                let m = model.parse::<u64>().map_err(io::Error::other)?;
+                let e = end.parse::<u64>().map_err(io::Error::other)?;
+                let last = b
+                    .history
+                    .get_mut(&m)
+                    .and_then(|v| v.last_mut())
+                    .ok_or_else(|| io::Error::other("Buchung fehlt"))?;
+                last.1 = last.1.max(e);
+                b.origin = b.origin.max(e);
+                continue;
+            }
             let v = line
                 .split_whitespace()
                 .map(str::parse::<u64>)
@@ -26,7 +54,10 @@ impl Budget {
             if !b.fits(model, start, end.saturating_sub(start)) {
                 return Err(io::Error::other("Zeitfolge ungültig"));
             }
-            b.history.entry(model).or_default().push((start, end));
+            b.origin = b.origin.max(start);
+            let h = b.history.entry(model).or_default();
+            h.retain(|&(_, b)| b > start.saturating_sub(WINDOW));
+            h.push((start, end));
         }
         Ok(b)
     }
@@ -54,12 +85,23 @@ impl Budget {
         }
         true
     }
+    pub fn stop(&mut self, model: u64, t: u64) -> io::Result<()> {
+        if let Some((_, end)) = self.history.get_mut(&model).and_then(|h| h.last_mut()) {
+            if t > *end {
+                self.log.write_all(format!("+ {model} {t}\n").as_bytes())?;
+                self.log.sync_data()?;
+                *end = t
+            }
+        }
+        Ok(())
+    }
     pub fn charge(&mut self, m: u64, t: u64, d: u64) -> io::Result<u64> {
         if !self.fits(m, t, d) {
             return Err(io::Error::other("Zeitbudget"));
         }
         let end = t + d;
-        writeln!(self.log, "{m} {t} {end}")?;
+        self.log.write_all(format!("{m} {t} {end}\n").as_bytes())?;
+        self.log.sync_data()?;
         let h = self.history.entry(m).or_default();
         h.retain(|&(_, b)| b > t.saturating_sub(WINDOW));
         h.push((t, end));
@@ -80,6 +122,20 @@ fn gleitend_und_neustart() -> io::Result<()> {
     assert!(!b.fits(1, 600999, 1));
     assert!(b.fits(1, 601000, LIMIT));
     assert!(!b.fits(1, 900000, LIMIT + 1));
+    drop(b);
+    fs::remove_dir_all(dir)
+}
+#[test]
+fn abgebrochener_nachtrag() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("journal-{}-{}", std::process::id(), now()));
+    fs::create_dir(&dir)?;
+    fs::write(dir.join("zeitbuch"), "42 100 110\n+ 42 200100\n43 100")?;
+    let mut b = Budget::open(&dir)?;
+    assert!(!b.fits(42, 200101, 1));
+    b.charge(43, 200102, 10)?;
+    drop(b);
+    let b = Budget::open(&dir)?;
+    assert_eq!(b.origin, 200102);
     drop(b);
     fs::remove_dir_all(dir)
 }
