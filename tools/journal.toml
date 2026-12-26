@@ -1,0 +1,15 @@
+[workspace]
+
+[package]
+name = "papierbeleg798"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+depot_kern = { path = "../Depot/crates/depot_kern" }
+depot_journal = { path = "../Depot/crates/depot_journal" }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

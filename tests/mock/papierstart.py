@@ -8,14 +8,9 @@ source = Path("Papierlauf.cmd").read_text(encoding="ascii")
 pin = "a49edfb4ad0b77799f66a3cae987680b39c94a36"
 root = Path.cwd()
 assert pin in source
-subprocess.run(["cargo", "build", "--locked", "--lib"], check=True)
+subprocess.run(["cargo", "test", "--locked", "--example", "papier798"], check=True)
 with tempfile.TemporaryDirectory(prefix="Papier Test ") as tmp:
     data = Path(tmp)
-    exe = data / "test.exe"
-    subprocess.run(["rustc", "--edition=2021", "--test", "tools/papier.rs",
-                    "--extern", "gpuschlopf=target/debug/libgpuschlopf.rlib",
-                    "-L", "dependency=target/debug/deps", "-o", exe], check=True)
-    subprocess.run([exe], check=True)
     repo = data / "origin"
     repo.mkdir()
 
@@ -24,7 +19,18 @@ with tempfile.TemporaryDirectory(prefix="Papier Test ") as tmp:
 
     git("init", "-q")
     (repo / "DepotSchlopf.cmd").write_text("@echo gestartet>start.txt\n")
-    git("add", "DepotSchlopf.cmd")
+    (repo / "Cargo.toml").write_text('[workspace]\nmembers=["crates/*"]\nresolver="2"\n')
+    (repo / "crates").mkdir()
+    for name in ("depot_kern", "depot_journal"):
+        (repo / "crates" / name / "src").mkdir(parents=True)
+        (repo / "crates" / name / "Cargo.toml").write_text(
+            f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2021"\n')
+        (repo / "crates" / name / "src/lib.rs").write_text('pub fn test() {}')
+    (repo / "ersatz.rs").write_text(
+        'fn main(){depot_kern::test();depot_journal::test();'
+        'std::fs::write("daten/journal.txt","Probe").unwrap();}')
+    subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=repo, check=True)
+    git("add", ".")
     git("-c", "user.name=Test", "-c", "user.email=test@example.org",
         "commit", "-qm", "Test")
     git("update-ref", "refs/pull/798/head", "HEAD")
@@ -36,9 +42,10 @@ with tempfile.TemporaryDirectory(prefix="Papier Test ") as tmp:
                                 '"' + str(repo) + '"').replace("pause", "rem pause")
         if case != "abweichung":
             script = script.replace(pin, git("rev-parse", "HEAD"))
-        # Ab Journalbau weder Fremdprojekt noch echte Dienste ausführen.
-        script = script[:script.index("echo [3/5]")] + (
-            'cd /d "%RUN%\\Depot" || goto fehler\ncall DepotSchlopf.cmd\nexit /b 0\n'
+        # Ab Dienststart weder Fremdprojekt noch echte Dienste ausführen.
+        script = script.replace(r'"%ROOT%\tools\beleg.rs"', 'ersatz.rs')
+        script = script[:script.index("echo [4/5]")] + (
+            'if not exist daten\\journal.txt goto fehler\ncall DepotSchlopf.cmd\nexit /b 0\n'
             ':falsch\n' + script.split("\n:falsch\n")[1])
         script = script.replace('cd /d "%~dp0"', 'cd /d "' + str(root) + '"')
         (home / "test.cmd").write_text(script)

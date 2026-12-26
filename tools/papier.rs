@@ -1,4 +1,4 @@
-//! Windows-Einzeltest. Kein Timer im GPUSchlopf-Dienst.
+// Windows-Einzeltest. Kein Timer im GPUSchlopf-Dienst.
 use gpuschlopf::{Client, Frame};
 use std::os::windows::process::CommandExt;
 use std::{env, fs, io, net::TcpListener, path::Path, process::Command, thread::sleep, time::{Duration, Instant}};

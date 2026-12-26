@@ -23,19 +23,21 @@ if not "%IST%"=="%PIN%" goto falsch
 git -C "%RUN%\Depot" checkout -q --detach "%PIN%" || goto fehler
 if not exist "%RUN%\Depot\DepotSchlopf.cmd" goto fehler
 echo [2/5] Baue GPUSchlopf und Teststeuerung lokal.
-cargo build --locked --release --lib --bin gpuschlopf --target-dir target\papier || goto fehler
-rustc --edition=2021 -C opt-level=3 -C target-cpu=native -C panic=abort tools\papier.rs --extern "gpuschlopf=%BIN%\libgpuschlopf.rlib" -L "dependency=%BIN%\deps" -o "%RUN%\test.exe" || goto fehler
-"%RUN%\test.exe" check || goto fehler
+cargo build --locked --release --bin gpuschlopf --example papier798 --target-dir target\papier || goto fehler
+"%BIN%\examples\papier798.exe" check || goto fehler
 echo [3/5] Erzeuge genau einen synthetischen Beleg.
 cd /d "%RUN%\Depot" || goto fehler
-set "LIB=%RUN%\journalbau\release"
-cargo build --release --locked -p depot_kern -p depot_journal --lib --target-dir "%RUN%\journalbau" --config "build.rustflags=['-C','target-cpu=native']" || goto fehler
-rustc --edition=2021 -C opt-level=3 -C target-cpu=native "%ROOT%\tools\beleg.rs" --extern "depot_kern=%LIB%\libdepot_kern.rlib" --extern "depot_journal=%LIB%\libdepot_journal.rlib" -L "dependency=%LIB%\deps" -o "%RUN%\beleg.exe" || goto fehler
+cargo fetch --locked --target x86_64-pc-windows-msvc || goto fehler
+mkdir "%RUN%\Probe\src" || goto fehler
+copy /y "%ROOT%\tools\journal.toml" "%RUN%\Probe\Cargo.toml" >nul || goto fehler
+copy /y "%ROOT%\tools\beleg.rs" "%RUN%\Probe\src\main.rs" >nul || goto fehler
+copy /y Cargo.lock "%RUN%\Probe\Cargo.lock" >nul || goto fehler
+cargo build --offline --release --manifest-path "%RUN%\Probe\Cargo.toml" --target-dir "%RUN%\journalbau" --config "build.rustflags=['-C','target-cpu=native']" || goto fehler
 if exist "daten\journal.txt" goto fehler
 if not exist "daten" mkdir "daten" || goto fehler
-"%RUN%\beleg.exe" || goto fehler
+"%RUN%\journalbau\release\papierbeleg798.exe" || goto fehler
 echo [4/5] Pruefe Dienst, starte bei Bedarf und warte auf den Testbericht.
-"%RUN%\test.exe" "%BIN%\gpuschlopf.exe" || goto fehler
+"%BIN%\examples\papier798.exe" "%BIN%\gpuschlopf.exe" || goto fehler
 echo BESTANDEN. Depot-Testfenster jetzt schliessen. GPUSchlopf kann offen bleiben.
 pause
 exit /b 0
