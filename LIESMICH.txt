@@ -1,35 +1,28 @@
-GPUSchlopf r18 – Einzeltest unter Windows x64
+GPUSchlopf r18 – Papierlauf #798 unter Windows x64
 
-Nur Quellcode. Git, Rust Stable für MSVC und die C++-Buildtools mit
-Windows SDK müssen installiert sein. Der Bau erfolgt lokal.
-Für den Wechsel auf r18 zuerst laufende Modellaufträge abschließen und
-den bisherigen Dienst beenden. Im Repository Dienst starten.cmd öffnen.
-Einen bereits laufenden r18-Dienst offen lassen.
+Git, Rust Stable für MSVC und die C++-Buildtools mit Windows SDK werden
+benötigt. Netzwerkzugang für GitHub, Cargo, Ollama und das Modell vorsehen.
+Vorher DepotSchlopf regulär schließen, parallele GPU-Aufträge beenden und
+einen alten GPU-Dienst schließen. Ein laufender r18-Dienst darf bleiben.
 
-Papierlauf.cmd im selben Ordner startet den mit Satzmaus in Beitrag 34
-abgestimmten Einzeltest. DepotSchlopf vorher regulär schließen, auch
-den Dienst. Andere GPU-Aufträge beenden. Nur Papiergeld verwenden.
-Der Starter legt bei jedem Versuch einen neuen Ordner unter
-%LOCALAPPDATA%\GPUSchlopf-Test an. Er holt DepotSchlopf PR 799 und
-prüft c4f32402ec8cbe95fc2f4589ec2e1ad8baa44c3d vor dem Auschecken.
-Bei geändertem Kopf abbrechen und neu abstimmen. Der Testordner
-übernimmt keine Daten aus Deiner vorhandenen Installation.
-Git-Zugriff auf DepotSchlopf und Platz für einen lokalen Build sind nötig.
+Papierlauf.cmd doppelklicken. Der Starter baut GPUSchlopf lokal für die CPU,
+verwendet einen erreichbaren Dienst mit Modellbilanz oder startet ihn selbst.
+Er holt DepotSchlopf PR 798, prüft den vollständigen Commit
+a49edfb4ad0b77799f66a3cae987680b39c94a36 und legt in einem neuen Ordner
+unter %LOCALAPPDATA%\GPUSchlopf-Test genau einen synthetischen Testbeleg an.
+Es werden keine alten Modelldateien oder Journale übernommen. Ein erneuter
+Download kann mehrere GB benötigen. Alle Fenster bis zum Ergebnis offen
+lassen. In der Schaltwarte nichts starten, umschalten oder aktualisieren.
 
-1. Vorher die Zusagen je PCI-Karte im Starter notieren.
-2. In der Schaltwarte den laufenden Stand c4f3240 und Papiergeld prüfen.
-   Bei anderem Stand abbrechen. Kein Update von main übernehmen.
-3. Eine lokale Modellanalyse ausführen. Die fertige Antwort prüfen.
-   Erst dann im Starter eine Taste drücken. Die zweite Bilanz erscheint.
-4. Eine gestiegene Zahl von Zusagen und die fertige Antwort getrennt
-   festhalten. Ohne Zuwachs ist der Dienstweg unbelegt. Bei fehlerhaftem
-   Verbindungsgruß kann PR 799 lokal weiterrechnen. Die Bilanz ordnet
-   keine einzelne Antwort einem bestimmten Auftrag zu. Bei Neustart des
-   GPU-Dienstes sind die Zähler nicht vergleichbar.
+Der Starter wartet bis zu 90 Minuten ab Depot-Start auf den ersten Bericht.
+Er prüft die Modellzähler derselben Dienstverbindung, den ausgewerteten
+Beleg und die bestätigte Ollama-Antwort. Die optionale Modellprobe darf
+ein zusätzliches Paar aus Zusage und Abschluss erzeugen. Fremde Aufträge,
+Ablehnungen oder Verbindungsverlust verhindern einen eindeutigen Nachweis.
+Im Prüfverzeichnis liegt bei abgeschlossener Auswertung Ergebnis.txt.
+Der Test belegt keine Inferenzgeschwindigkeit oder vollständige Entladung.
 
-Kein Paralleltest, kein Merge und kein Neustart während dieses Tests.
-Anschließend DepotSchlopf im Testordner regulär beenden. Der Ordner
-bleibt samt lokalen Daten erhalten. Zum bisherigen Betrieb den gewohnten
-DepotSchlopf-Ordner verwenden.
-
-Für spätere, getrennte Neustarttests siehe DIENST.md.
+Nach dem Ergebnis oder Abbruch das Depot-Testfenster regulär schließen.
+GPUSchlopf darf weiterlaufen. Auch bei Zeitüberschreitung beendet der
+Starter keine fremden Prozesse. Aufbewahrte Testordner enthalten ggf.
+große Modelle. Das normale Depot bleibt unverändert.

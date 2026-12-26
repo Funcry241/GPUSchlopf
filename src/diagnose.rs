@@ -59,8 +59,13 @@ fn anzeige([_, platz, pid, zeit, ende, anzahl, op, grund]: Frame) -> String {
 impl Client {
     /// Eine Abfrage für alle Karten. Ältere Dienste lehnen die Erweiterung ab.
     pub fn modelldiagnose(&mut self) -> io::Result<Option<String>> {
+        Ok(self.modellzaehler()?.map(anzeige))
+    }
+
+    /// Rohwerte von Aufruf 16 für die Differenz am selben Beobachter.
+    pub fn modellzaehler(&mut self) -> io::Result<Option<Frame>> {
         let r = self.call([16, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok((r[0] == 0).then(|| anzeige(r)))
+        Ok((r[0] == 0).then_some(r))
     }
 }
 #[test]
