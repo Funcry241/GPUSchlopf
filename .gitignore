@@ -36,3 +36,7 @@ rustc-ice-*.txt
 *.dll
 *.profraw
 *.profdata
+
+/Tray/build/
+/Tray/icons/*.png
+/Tray/icons/*.svg

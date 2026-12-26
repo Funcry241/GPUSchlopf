@@ -1,0 +1,29 @@
+GPUSchlopf · Tray 1.0 für r21 · Windows x64 · TENTAKEL 1.1.0
+
+Erster Start
+1. Alle GPU-Aufträge abschließen und Modellprozesse regulär beenden. Erst dann das bisherige Fenster von 02-Dienst.cmd schließen. Die Tray-Version beendet keine fremde Instanz.
+2. ZIP vollständig an einen dauerhaften Ort entpacken, etwa direkt in den vorhandenen Ordner 20261226_02. Das ZIP enthält den eigenen Unterordner GPUSchlopf-Tray.
+3. GPUSchlopf-Tray.exe aus diesem Unterordner als normaler Benutzer starten. Das Programm startet den Dienst selbst. 02-Dienst.cmd bleibt geschlossen.
+4. Rechts unten neben der Uhr nach der Krake suchen, ggf. den Pfeil für ausgeblendete Symbole öffnen. Die Krake lässt sich aus dem Überlauf in die Taskleiste ziehen. Erneuter Start derselben EXE öffnet bei laufender Oberfläche das Menü.
+5. Mit Rechtsklick „Jetzt prüfen“ wählen. „Bereit“ und plausible Werte für Temperatur und Speicher prüfen. Für eine unabhängige Statusabfrage kann die bisherige 03-Status.cmd genutzt werden.
+
+Autostart und Einstellungen
+Beim ersten empfangenen Dienststatus trägt die Oberfläche den vollständigen EXE-Pfad für dieses Windows-Benutzerkonto ein. Der Start erfolgt nach der Anmeldung. Unter Einstellungen → Mit Windows starten lässt sich der Eintrag entfernen und wieder anlegen. Windows-Richtlinien und die Deaktivierung über den Task-Manager können den Start verhindern. Dateien erst nach Ausschalten des Autostarts verschieben.
+Einstellungen → Dienst aktiv steuert den Dienst separat. Eine Pause bleibt gespeichert. Auch bei deaktiviertem Dienst kann die graue Krake mit Windows starten.
+Kontrolliert beenden schließt die Oberfläche zusammen mit ihrem eigenen Dienst. Der Autostart bleibt für die nächste Anmeldung erhalten. Offene Zusagen, aktive Plätze, laufende Aufträge und ausstehende Antworten blockieren das Abschalten. Nach deren Freigabe den Befehl erneut wählen. Keine erzwungene Beendigung. Während der kurzen Prüfung können Abfragen das Beenden ebenfalls vorübergehend blockieren.
+
+Anzeige
+Grau   bewusst deaktiviert
+Grün   bereit bei der letzten Messung
+Blau   ein bestätigter TENTAKEL-Rechenschritt läuft
+Gelb   Start, eingeschränkt, wartet oder Ressourcen noch gebunden
+Rot    Fehler, ungültige Gerätewerte oder Dienst nicht verfügbar
+Die Krake zeigt den gesamten Dienst. DepotSchlopf bewertet seine eigenen Aufträge getrennt. Das Symbol und der Tooltip zeigen den zuletzt bekannten Stand. Keine periodischen GPU-Abfragen. Linksklick zeigt Details zu allen Karten. Im Tooltip stehen die erste Karte, Messzeit und VRAM belegt / gesamt. „Jetzt prüfen“ fordert eine frische Statusmessung an. Die Anzeige ersetzt keine laufende Temperaturüberwachung oder Startfreigabe.
+
+Rückkehr zur Konsole
+Autostart im Menü ausschalten, kontrolliert beenden, danach die alte 02-Dienst.cmd starten. Der Tray-Ordner kann nach dem Beenden entfernt werden. Die Betriebsdaten unter %LOCALAPPDATA%\.gpuschlopf bleiben erhalten. Nicht löschen.
+Die Benutzerwerte liegen unter HKCU\Software\GPUSchlopf\Tray und der Autostarteintrag GPUSchlopf-Tray unter HKCU\Software\Microsoft\Windows\CurrentVersion\Run.
+
+Prüfstand
+Die EXE ist ein unsignierter Windows-x64-Build. Die Oberfläche und ein eigener Hintergrundprozess laufen aus derselben Datei. Zwei Einträge im Task-Manager sind daher normal. Der bisherige r21-Ordner, die Rechenregeln und das TENTAKEL-Protokoll bleiben unverändert. Der Tray-Build ergänzt im eigenen Arbeitsbaum Meldepunkte, Lesezugriffe und eine Abschaltsperre. Er nutzt dieselben Dienstdateien und dieselbe Instanzsperre.
+Der ursprüngliche r21-Selbsttest gilt für die Konsolenversion. Die Tray-Version hat 76 Bibliothekstests mit simulierten Geräten unter Linux bestanden. Die Autostartfunktionen wurden mit einer nachgebildeten Registry geprüft. Windows-GUI und Anmeldung auf echter Hardware sind noch nicht verifiziert.
