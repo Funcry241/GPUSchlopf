@@ -9,6 +9,21 @@
 - Änderungen an Verhalten und Bedienung dokumentieren. Vor Freigabe Formatierung, Clippy, Tests und Windows-Build prüfen.
 - Pro Revision Versionsangabe, Anleitung und Namen des Windows-Artefakts gemeinsam aktualisieren.
 
+## Fachneutralität
+
+GPUSchlopf verwaltet ausschließlich Rechenressourcen. Das aufrufende Programm
+bestimmt den fachlichen Zweck, verarbeitet die Inhalte und bewertet das Ergebnis.
+
+- Die Schnittstelle nimmt nur technische Angaben entgegen, etwa Speicherbedarf,
+  Zeitbedarf, Priorität und technische Kennungen. Fachliche Eingaben und
+  Ergebnisse bleiben im aufrufenden Programm und gehören auch nicht ins Protokoll.
+- GPUSchlopf trifft Entscheidungen allein anhand technischer Anforderungen und
+  des Ressourcenzustands. Es leitet aus Programm- oder Modellnamen keine
+  fachlichen Sonderregeln ab.
+- Prüfkriterium für jede Erweiterung: Ändert sich bei gleichen technischen
+  Angaben und gleichem Systemzustand nur der fachliche Zweck eines Auftrags,
+  muss die Ressourcenentscheidung gleich bleiben.
+
 ## Leistung ab der ersten Implementierung · ab r2
 
 Korrektheit und Leistung sind gleichwertige Abnahmekriterien. Bereits der erste
