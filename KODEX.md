@@ -24,6 +24,48 @@ bestimmt den fachlichen Zweck, verarbeitet die Inhalte und bewertet das Ergebnis
   Angaben und gleichem Systemzustand nur der fachliche Zweck eines Auftrags,
   muss die Ressourcenentscheidung gleich bleiben.
 
+## Drei Kernfehler und verbindliche Grundsätze
+
+Diese Regeln gelten für jeden weiteren Ausbau, unabhängig von der Architektur.
+
+### 1. Fehlende Eigenständigkeit
+
+**Grundsatz.** Die Anbindung bleibt optional und klar begrenzt. Vorab festhalten,
+welche Änderungen das aufrufende Programm braucht. Entstehen weitere Abhängigkeiten,
+den Ausbau anhalten und den Umfang neu bewerten. Ablauf, Fristen und Fehlerbehandlung
+des Hauptprogramms bleiben in dessen Verantwortung.
+
+**Prüfung.** Das Hauptprogramm muss denselben repräsentativen Auftrag ohne
+GPUSchlopf, mit GPUSchlopf und bei einem Ausfall während der Arbeit korrekt
+abschließen. Bei unklarer Ressourcenbelegung bleibt ein Ersatzstart gesperrt,
+bis die Freigabe geklärt ist. Nach Entfernen der Anbindung müssen die bisherigen
+Funktionstests des Hauptprogramms unverändert bestehen.
+
+### 2. Unbeherrschbare Betriebskomplexität
+
+**Grundsatz.** Installation, Start, Aktualisierung und Wiederherstellung müssen
+für den Anwender überschaubar bleiben. Kein zusätzlicher manueller Dienststart,
+kein separat zu bedienender Updateweg und keine Folge von Hilfsskripten im
+Regelbetrieb. Aufwand für Testaufbauten und laufenden Betrieb getrennt bewerten.
+
+**Prüfung.** Bei einer Aktualisierung die bisherige und die neue Version beider
+Komponenten in allen vier Kombinationen prüfen. Ein repräsentativer Auftrag muss
+jeweils ohne manuellen Eingriff am anderen Programm gelingen. Auch die Rückkehr
+zur vorherigen Version darf keinen gemeinsamen Umbau erfordern.
+
+### 3. Fehlende Nutzenprüfung vor dem Ausbau
+
+**Grundsatz.** Vor der Implementierung den Engpass am Zielrechner ohne
+GPUSchlopf messen. Arbeitslast, Messgröße, Mindestgewinn und Abbruchkriterium
+vorab festlegen. Bleibt schon der maximal mögliche Gewinn unter der Schwelle,
+endet der Versuch vor dem Bau.
+
+**Prüfung.** Vor dem Ausbau dieselbe Arbeit auf echter Hardware wiederholt
+mit und ohne GPUSchlopf vergleichen. Das Hauptprogramm bewertet die nutzbaren
+Ergebnisse. Wartezeiten, Laden, Übertragung und Fehler zählen mit. Einzelmessungen
+und Simulationen allein genügen nicht. Nur bei gleicher Ergebnisqualität,
+eingehaltenen Schutzgrenzen und reproduzierbar erreichtem Mindestgewinn weiterbauen.
+
 ## Leistung ab der ersten Implementierung · ab r2
 
 Korrektheit und Leistung sind gleichwertige Abnahmekriterien. Bereits der erste
