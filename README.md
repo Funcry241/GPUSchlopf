@@ -1,12 +1,14 @@
 # GpuSchlopf r16
 
+[API für aufrufende Programme](API.md) · [Ein-Patch-Regel](KODEX.md#eine-integration-genau-ein-patch-je-hauptprogramm)
+
 Der [Projektkodex](KODEX.md) beschreibt die nächste Generation. Die Tray-Bedienung und die automatische Updateprüfung sind in r16 noch nicht enthalten.
 
-[Probelauf](LIESMICH.txt) · r16 enthält ausschließlich Quellcode, Buildskripte und Dokumentation. Dienst starten.cmd baut vor dem Start lokal im optimierten Release-Profil.
+[Historischer Probelauf](LIESMICH.txt) · r16 enthält ausschließlich Quellcode, Buildskripte und Dokumentation. Dienst starten.cmd baut vor dem Start lokal im optimierten Release-Profil.
 
 Vor dem Wechsel alle Modellprozesse regulär beenden. [Kühlpause, Zusatzzeit und Wiederanlauf](DIENST.md) beachten.
 
-`Papierlauf.cmd` prüft den vereinbarten DepotSchlopf-Stand für eine einzelne Papieranalyse und zeigt die Kartenbilanz vor und nach dem Test. Einen laufenden r16-Dienst offen lassen. Vorher den bisherigen DepotSchlopf-Dienst regulär schließen. [Voraussetzungen und Auswertung](LIESMICH.txt).
+Der historische Test `Papierlauf.cmd` prüft einen festgelegten älteren DepotSchlopf-Stand für eine einzelne Papieranalyse und zeigt die Kartenbilanz vor und nach dem Test. Einen laufenden r16-Dienst offen lassen. Vorher den bisherigen DepotSchlopf-Dienst regulär schließen. [Voraussetzungen und Auswertung](LIESMICH.txt).
 
 ## Kartenbilanz ab r14
 
@@ -146,7 +148,7 @@ Vier Messläufe je Revision in wechselnder Reihenfolge auf demselben Rechner. De
 
 ## DepotSchlopf und Ollama ab r12
 
-Der [Vertrag für Protokoll 4](DIENST.md) beschreibt die vier Aufrufe für einen getrennten Modellprozess. Bereits vorhandene Clients mit Protokoll 3 bleiben lauffähig. DepotSchlopf bindet den neuen Weg direkt ein. Das frühere Beispiel papier ist ab r16 entfernt.
+Der [Vertrag für Protokoll 4](DIENST.md) beschreibt die vier Aufrufe für einen getrennten Modellprozess. Bereits vorhandene Clients mit Protokoll 3 bleiben lauffähig. DepotSchlopf hat die frühere Anbindung mit [PR #802](https://github.com/Funcry241/DepotSchlopf/pull/802) entfernt. Das frühere Beispiel papier ist ab r16 entfernt.
 
 Unter Windows vergleicht der folgende Befehl r14 und r15 mit denselben simulierten Messwerten, je zweimal in umgekehrter Reihenfolge. Zuerst prüft eine simulierte Stunde mit konkurrierenden Modellprozessen die tatsächlich gewährten Arbeitssekunden. Pro Durchlauf misst er 2.000 Paare aus rechnen und fertig sowie 200 Platzanfragen. Keine Inferenz, keine Installation und keine Änderung am laufenden Dienst.
 
