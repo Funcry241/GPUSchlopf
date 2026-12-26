@@ -40,10 +40,7 @@ fn dienst() -> ExitCode {
         Ok(d) => d,
         Err(e) => return ende(4, &e),
     };
-    let Err(e) = gpuschlopf::serve(dir, move || {
-        s.refresh();
-        s.sensors()
-    }) else {
+    let Err(e) = gpuschlopf::serve(dir, move || s.sensors()) else {
         return ExitCode::SUCCESS;
     };
     let code = match gpuschlopf::abbruch(&e) {
@@ -73,6 +70,21 @@ fn bilanz() -> io::Result<bool> {
     Ok(true)
 }
 fn run() -> io::Result<bool> {
+    let args: Vec<_> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--status-v1") {
+        let bad = || io::Error::other("--status-v1 CLIENT_ID [AUFTRAG_ID]");
+        if !(3..=4).contains(&args.len()) {
+            return Err(bad());
+        }
+        let client = args[2].parse().map_err(|_| bad())?;
+        let job = args
+            .get(3)
+            .map(|s| s.parse())
+            .transpose()
+            .map_err(|_| bad())?;
+        println!("{}", gpuschlopf::tentakel::status_v1(client, job)?.json());
+        return Ok(true);
+    }
     if std::env::args().nth(1).as_deref() == Some("--bilanz") {
         return bilanz();
     }

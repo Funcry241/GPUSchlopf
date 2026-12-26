@@ -1,3 +1,5 @@
+Für Transport 5 gilt [TENTAKEL 1.1](TENTAKEL.md). Die folgenden Angaben betreffen die bisherigen Protokolle.
+
 # r5 · Steuerleitung
 Mit tools.cmd lokal bauen und target\release\gpuschlopf.exe --dienst einmal pro Benutzer starten. Ohne Argument bleibt die r4-Diagnose separat. Ihre Vormerkungen sind reine Sitzungsbeispiele. Der Dienst wartet im Leerlauf ohne Takt. Ein Sensorbesitzer hält NVML offen. Rust-Projekte verbinden sich mit Client::connect(&home()?) und lesen snapshot() ohne IPC. refresh() fordert eine neue Messung an. Nach Verbindungsfehler neu verbinden, alte Abbildung verwerfen. Ein Zeitstempel allein beweist keine Lebenszeichen. Im Fehlerfall lokal auf der CPU fortfahren.
 

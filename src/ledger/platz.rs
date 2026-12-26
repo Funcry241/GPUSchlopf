@@ -6,6 +6,8 @@ use crate::prozess;
 #[derive(Clone, Copy, Default)]
 pub(super) struct Platz {
     bus: u64,
+    // Nur für die aktive Leitung. Nach Neustart gibt es keine Ausführungsrechte.
+    pub(super) uuid: u128,
     mib: u64,
     pid: u32,
     start: u64,
@@ -417,6 +419,7 @@ impl Ledger {
                     id,
                     Platz {
                         bus: c.bus,
+                        uuid: c.uuid,
                         mib,
                         ..Default::default()
                     },
