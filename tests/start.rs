@@ -29,7 +29,7 @@ fn startgruende_fuer_projekte() {
     }
     let e = serve(dir.clone(), Vec::new).unwrap_err();
     assert_eq!(abbruch(&e), Some(Abbruch::LaeuftBereits));
-    assert_eq!(e.to_string(), "GPUSchlopf läuft bereits");
+    assert_eq!(e.to_string(), "GpuSchlopf läuft bereits");
     // Die Adresse des laufenden Dienstes bleibt unverändert.
     assert!(!std::fs::read(dir.join("adresse")).unwrap().is_empty());
     assert_eq!(abbruch(&std::io::Error::other("Planer beendet")), None);

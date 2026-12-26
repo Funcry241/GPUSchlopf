@@ -110,7 +110,7 @@ fn main() -> io::Result<()> {
             if !data.starts_with(if j == 0 {
                 "GPUSchlopf r3 "
             } else {
-                concat!("GPUSchlopf r", env!("CARGO_PKG_VERSION_MINOR"), " ")
+                concat!("GpuSchlopf r", env!("CARGO_PKG_VERSION_MINOR"), " ")
             }) {
                 return Err(io::Error::other("Falsche Version"));
             }

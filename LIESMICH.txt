@@ -1,8 +1,8 @@
-GPUSchlopf r16 – Einzeltest unter Windows x64
+GpuSchlopf r16 – Einzeltest unter Windows x64
 
 Nur Quellcode. Git, Rust Stable für MSVC und die C++-Buildtools mit
 Windows SDK müssen installiert sein. Der Bau erfolgt lokal.
-Falls GPUSchlopf r16 (03d65d3) läuft, das Fenster offen lassen.
+Falls GpuSchlopf r16 (03d65d3) läuft, das Fenster offen lassen.
 Sonst im Repository Dienst starten.cmd öffnen.
 
 Papierlauf.cmd im selben Ordner startet den mit Satzmaus in Beitrag 34

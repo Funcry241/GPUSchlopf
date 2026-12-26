@@ -1,6 +1,6 @@
-//! Leitung zu GPUSchlopf, Protokoll 4. Nur std, kein unsafe, kein Netz.
-//! Diese Datei liegt wortgleich in GPUSchlopf (src/leitung.rs) und in den
-//! Projekten, die sie nutzen. Vertrag und Rahmen stehen in GPUSchlopf, DIENST.md.
+//! Leitung zu GpuSchlopf, Protokoll 4. Nur std, kein unsafe, kein Netz.
+//! Diese Datei liegt wortgleich in GpuSchlopf (src/leitung.rs) und in den
+//! Projekten, die sie nutzen. Vertrag und Rahmen stehen in GpuSchlopf, DIENST.md.
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -14,7 +14,7 @@ const FRIST: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Absage {
-    /// Kein passender Dienst. Das Projekt arbeitet wie ohne GPUSchlopf weiter.
+    /// Kein passender Dienst. Das Projekt arbeitet wie ohne GpuSchlopf weiter.
     Fehlt,
     /// Speicher oder Modell ist vergeben.
     Belegt,

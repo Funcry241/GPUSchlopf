@@ -1,4 +1,6 @@
-# GPUSchlopf r16
+# GpuSchlopf r16
+
+Der [Projektkodex](KODEX.md) beschreibt die nächste Generation. Die Tray-Bedienung und die automatische Updateprüfung sind in r16 noch nicht enthalten.
 
 [Probelauf](LIESMICH.txt) · r16 enthält ausschließlich Quellcode, Buildskripte und Dokumentation. Dienst starten.cmd baut vor dem Start lokal im optimierten Release-Profil.
 
@@ -68,7 +70,7 @@ keinen periodischen Abruf. Bei Treiberwechsel oder Gerätetausch neu starten.
   je Stufe und gibt die Zahl logischer CPUs je NUMA-Knoten aus. Linux liest
   verfügbare Angaben aus procfs und sysfs, die Cacheangaben beziehen sich auf CPU 0.
 - DXGI läuft beim Start möglichst parallel zu NVML. Das lokale Startbudget
-  gilt nur für GPUSchlopf und den ersten Adapterknoten. Es ist kein allgemeiner
+  gilt nur für GpuSchlopf und den ersten Adapterknoten. Es ist kein allgemeiner
   Speicherfreibrief. DXGI und NVML können unterschiedliche Geräte listen.
 - Laufend auf Anfrage Speicher, Auslastung, Temperatur, Leistung und aktuelle
   PCIe-Verbindung. Ein Strich bezeichnet fehlende Messwerte. Die Lastmessung

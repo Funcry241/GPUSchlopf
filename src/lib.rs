@@ -428,7 +428,7 @@ pub fn serve(dir: PathBuf, sense: impl FnMut() -> Vec<Card>) -> io::Result<()> {
         Ok(()) => {}
         Err(fs::TryLockError::WouldBlock) => {
             return Err(startfehler(Abbruch::LaeuftBereits)(io::Error::other(
-                "GPUSchlopf läuft bereits",
+                "GpuSchlopf läuft bereits",
             )))
         }
         Err(fs::TryLockError::Error(e)) => return Err(anlauf(e)),
