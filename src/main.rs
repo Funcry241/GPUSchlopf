@@ -106,7 +106,7 @@ fn run() -> io::Result<bool> {
     let mut out = String::with_capacity(2400);
     writeln!(
         out,
-        "GPUSchlopf r{} · {} · {} {}\n{system}",
+        "GpuSchlopf r{} · {} · {} {}\n{system}",
         env!("CARGO_PKG_VERSION_MINOR"),
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,

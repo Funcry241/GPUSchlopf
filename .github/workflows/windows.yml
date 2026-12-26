@@ -67,5 +67,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create r15 GPUSchlopf-r15-Quellcode.zip --target "$GITHUB_SHA" --title "GPUSchlopf r15 · Quellcode" --notes-file hinweise.md
+          gh release create r15 GPUSchlopf-r15-Quellcode.zip --target "$GITHUB_SHA" --title "GpuSchlopf r15 · Quellcode" --notes-file hinweise.md
           gh release view r15 --json url,assets,tagName

@@ -1,4 +1,4 @@
-# Projektkodex
+# Projektkodex für GpuSchlopf
 
 - Hardware zur Laufzeit erkennen. Keine Entscheidungen anhand fest hinterlegter Modellnamen.
 - Unbekannte Messwerte sichtbar lassen. Jede Karte und ihren Speicher getrennt behandeln.
@@ -11,13 +11,13 @@
 
 ## Fachneutralität
 
-GPUSchlopf verwaltet ausschließlich Rechenressourcen. Das aufrufende Programm
+GpuSchlopf verwaltet ausschließlich Rechenressourcen. Das aufrufende Programm
 bestimmt den fachlichen Zweck, verarbeitet die Inhalte und bewertet das Ergebnis.
 
 - Die Schnittstelle nimmt nur technische Angaben entgegen, etwa Speicherbedarf,
   Zeitbedarf, Priorität und technische Kennungen. Fachliche Eingaben und
   Ergebnisse bleiben im aufrufenden Programm und gehören auch nicht ins Protokoll.
-- GPUSchlopf trifft Entscheidungen allein anhand technischer Anforderungen und
+- GpuSchlopf trifft Entscheidungen allein anhand technischer Anforderungen und
   des Ressourcenzustands. Es leitet aus Programm- oder Modellnamen keine
   fachlichen Sonderregeln ab.
 - Prüfkriterium für jede Erweiterung: Ändert sich bei gleichen technischen
@@ -36,7 +36,7 @@ den Ausbau anhalten und den Umfang neu bewerten. Ablauf, Fristen und Fehlerbehan
 des Hauptprogramms bleiben in dessen Verantwortung.
 
 **Prüfung.** Das Hauptprogramm muss denselben repräsentativen Auftrag ohne
-GPUSchlopf, mit GPUSchlopf und bei einem Ausfall während der Arbeit korrekt
+GpuSchlopf, mit GpuSchlopf und bei einem Ausfall während der Arbeit korrekt
 abschließen. Bei unklarer Ressourcenbelegung bleibt ein Ersatzstart gesperrt,
 bis die Freigabe geklärt ist. Nach Entfernen der Anbindung müssen die bisherigen
 Funktionstests des Hauptprogramms unverändert bestehen.
@@ -56,15 +56,73 @@ zur vorherigen Version darf keinen gemeinsamen Umbau erfordern.
 ### 3. Fehlende Nutzenprüfung vor dem Ausbau
 
 **Grundsatz.** Vor der Implementierung den Engpass am Zielrechner ohne
-GPUSchlopf messen. Arbeitslast, Messgröße, Mindestgewinn und Abbruchkriterium
+GpuSchlopf messen. Arbeitslast, Messgröße, Mindestgewinn und Abbruchkriterium
 vorab festlegen. Bleibt schon der maximal mögliche Gewinn unter der Schwelle,
 endet der Versuch vor dem Bau.
 
 **Prüfung.** Vor dem Ausbau dieselbe Arbeit auf echter Hardware wiederholt
-mit und ohne GPUSchlopf vergleichen. Das Hauptprogramm bewertet die nutzbaren
+mit und ohne GpuSchlopf vergleichen. Das Hauptprogramm bewertet die nutzbaren
 Ergebnisse. Wartezeiten, Laden, Übertragung und Fehler zählen mit. Einzelmessungen
 und Simulationen allein genügen nicht. Nur bei gleicher Ergebnisqualität,
 eingehaltenen Schutzgrenzen und reproduzierbar erreichtem Mindestgewinn weiterbauen.
+
+## Bedienung unter Windows
+
+Die folgenden Anforderungen gelten für die nächste Generation von GpuSchlopf.
+Die technische Architektur bleibt offen.
+
+### Installation und Alltag
+
+- Ein Doppelklick genügt zur Installation. GpuSchlopf erkennt die Hardware und
+  baut den optimierten Stand lokal aus geprüftem Quellcode. Auf GitHub wird
+  weiterhin ausschließlich Quellcode veröffentlicht, keine EXE.
+- Bei der Windows-Anmeldung startet GpuSchlopf automatisch und bleibt über ein
+  Symbol im Infobereich (Tray) erreichbar. Es öffnet weder ein Hauptfenster
+  noch eine Konsole. Installation, Betrieb und Updates erfordern keine
+  PowerShell-Befehle, manuellen Buildschritte oder separat zu startenden Dienste.
+- Das Rechtsklickmenü bietet Hardware und Auslastung, Leistungsbilanz, aktive
+  Berechnungen, neue Aufträge pausieren und wieder zulassen, nach Updates suchen,
+  Einstellungen, Diagnoseprotokoll und Beenden. Eine Pause lässt laufende
+  Berechnungen ungestört abschließen.
+
+### Aktualisierungen
+
+1. Alle zehn Minuten sparsam prüfen, ob eine neue geprüfte Version vorliegt.
+   Dies ist die einzige planmäßige Ausnahme von der Leerlaufregel. Die Prüfung
+   aktiviert weder Modelle noch GPU-Abfragen oder Vergleichsläufe.
+2. Eine neue Version per Windows-Benachrichtigung mit „Jetzt aktualisieren“
+   und „Später“ anbieten. Erst nach Zustimmung läuft die Aktualisierung
+   vollständig automatisch und ohne Konsolenfenster.
+3. Den geprüften Quellstand im Hintergrund lokal für die erkannte Hardware
+   kompilieren und prüfen. Erst wechseln, wenn laufende Berechnungen sicher
+   abgeschlossen sind. Andere Programme brauchen dafür kein eigenes Update.
+4. Die bisherige funktionsfähige Version bis zur erfolgreichen Startprüfung
+   behalten. Bei Fehler oder Unterbrechung automatisch mit ihr weiterarbeiten
+   oder zu ihr zurückkehren. Die Ursache im Diagnoseprotokoll festhalten.
+
+## Sechs Grundsätze für die weitere Entwicklung
+
+1. **Einfachheit und Leistung gleich gewichten.** Neben dem Zeitgewinn auch
+   zusätzliche Bedienungsschritte, Abhängigkeiten und Wartungsaufwand prüfen.
+   Eine Optimierung mit unverhältnismäßigem Mehraufwand verwerfen.
+2. **Einen unabhängigen Prüfstand betreiben.** Mit simulierten Verbrauchern
+   Konkurrenz, Prozessabstürze, Speichermangel und unterbrochene Updates
+   reproduzierbar prüfen. Dafür darf kein anderes Projekt geändert werden.
+   Den praktischen Nutzen zusätzlich auf echter Hardware nachweisen.
+3. **Eine ehrliche Leistungsbilanz zeigen.** Eingesparte Zeit, vermiedene
+   Modellwechsel, eigenen Verwaltungsaufwand, Energieeinsparung und
+   fehlgeschlagene Zuteilungen ausweisen. Messwerte und Schätzungen klar
+   unterscheiden. Zeitraum, Referenz und Rechenweg für Vergleiche angeben.
+   Fehlt eine belastbare Grundlage, „unbekannt“ anzeigen.
+4. **Alle Programme gleich behandeln.** Ein neues Programm muss die bestehende
+   technische Schnittstelle ohne Sonderregeln oder Änderungen an GpuSchlopf
+   nutzen können. Die Fachneutralität gilt auch für die Tests.
+5. **Ungeeignete Ansätze verwerfen.** Bei Erreichen eines Abbruchkriteriums
+   den Ansatz beenden. Bereits investierte Arbeit rechtfertigt keinen
+   weiteren Ausbau.
+6. **Die Architektur unabhängig prüfen lassen.** Vor der ersten Implementierung
+   der nächsten Generation prüft Dachs den Entwurf kritisch. Einwände,
+   Gegenbelege und die daraus folgenden Entscheidungen vor Baubeginn festhalten.
 
 ## Leistung ab der ersten Implementierung · ab r2
 
@@ -99,7 +157,7 @@ mit realistischem Datenumfang, einer Referenz und überprüftem Ergebnis.
 
 ## Direkte Messung ab r3
 
-- Der reguläre Betrieb fragt Treiber direkt ab. Keine Hilfsprozesse,
+- Treiber direkt abfragen. Für die Hardwaremessung keine Hilfsprozesse,
   keine Hintergrundmessung und kein paralleler Referenzlauf.
 - Dauer unmittelbar aus einer monotonen Uhr ableiten. Zeitgewinn und
   Zeitverlust nur mit passender lokaler Referenz und gleicher Messgrenze ausweisen.
@@ -125,7 +183,7 @@ mit realistischem Datenumfang, einer Referenz und überprüftem Ergebnis.
 
 - Die Regel zum Verfall lokaler Vormerkungen in r4 gilt ausschließlich für die manuelle Diagnose. Im Dienst bleiben unklare Zusagen gesperrt. Nach Prozessfehlern gilt die vorsichtige Wiederaufnahme aus DIENST.md. panic abort bleibt wegen der isolierten Prozessgrenze bestehen. Ein automatischer Neustart ist nicht eingerichtet.
 - Nur kooperierende Projekte können Zusagen einhalten. Projekte prüfen ihre eigenen Prozessbudgets und Haltepunkte. Die Rechenarbeit bleibt im Projekt.
-- Keine periodischen Wecksignale im Leerlauf. Modellzeit, VRAM und gemessene Arbeit getrennt führen. Leistungsziele nur mit benanntem Messumfang und Rechner beurteilen. Windows-CI prüft die Funktion mit simulierten Karten. Der Zielrechner entscheidet über Laufzeit und Energiebedarf.
+- Keine periodischen Wecksignale für die Ressourcenverwaltung im Leerlauf. Modellzeit, VRAM und gemessene Arbeit getrennt führen. Leistungsziele nur mit benanntem Messumfang und Rechner beurteilen. Windows-CI prüft die Funktion mit simulierten Karten. Der Zielrechner entscheidet über Laufzeit und Energiebedarf.
 
 ## r14 · Konkurrenz
 
