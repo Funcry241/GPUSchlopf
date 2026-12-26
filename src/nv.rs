@@ -109,7 +109,6 @@ fn check(code: u32, what: &str) -> Result<(), String> {
 }
 struct Gpu {
     handle: Handle,
-    uuid: u128,
     card: Card,
     max: (Option<u32>, Option<u32>),
     link: (Option<u32>, Option<u32>),
@@ -187,14 +186,8 @@ impl Session {
             }
             check((a.name)(h, name.as_mut_ptr(), 96), "Name")?;
             check((a.pci)(h, &mut pci), "PCI")?;
-            let mut id = [0; 96];
-            let uuid = match a.uuid {
-                Some(f) if f(h, id.as_mut_ptr(), 96) == 0 => uuid(&string(&id)),
-                _ => 0,
-            };
             Ok(Gpu {
                 handle: h,
-                uuid,
                 card: Card {
                     name: string(&name),
                     bus: string(&pci.busId),
@@ -210,9 +203,12 @@ impl Session {
         }
     }
     pub fn refresh(&mut self) {
+        self.sample(true);
+    }
+    fn sample(&mut self, diagnostics: bool) {
         let a = &self.api;
         for g in &mut self.cards {
-            let start = g.first.is_none().then(Instant::now);
+            let start = (diagnostics && g.first.is_none()).then(Instant::now);
             let h = g.handle;
             let c = &mut g.card;
             // SAFETY: Handles werden nicht über Shutdown hinaus verwendet.
@@ -236,8 +232,10 @@ impl Session {
                     (f(h, 0, &mut t) == 0).then_some(t)
                 });
             }
-            c.power = number(a.power, h);
-            g.link = (number(a.gen, h), number(a.width, h));
+            if diagnostics {
+                c.power = number(a.power, h);
+                g.link = (number(a.gen, h), number(a.width, h));
+            }
             if let Some(t) = start {
                 g.first = Some(t.elapsed());
             }
@@ -282,13 +280,30 @@ impl Session {
     }
 }
 impl Session {
-    pub fn sensors(&self) -> Vec<gpuschlopf::Card> {
+    pub fn sensors(&mut self) -> Vec<gpuschlopf::Card> {
+        // Leistung und PCIe-Link dienen nur der ausführlichen Diagnose.
+        self.sample(false);
         self.cards
             .iter()
             .map(|g| {
                 let c = &g.card;
-                let bus =
-                    u64::from_str_radix(&c.bus.replace([':', '.'], ""), 16).unwrap_or_default();
+                // SAFETY: Das Handle gehört zur offenen Sitzung. Pci besteht aus
+                // Ganzzahlen, der UUID-Puffer hat die an NVML übergebene Größe.
+                let (bus, uuid) = unsafe {
+                    let mut pci: Pci = std::mem::zeroed();
+                    let mut id = [0; 96];
+                    let bus = if (self.api.pci)(g.handle, &mut pci) == 0 {
+                        u64::from_str_radix(&string(&pci.busId).replace([':', '.'], ""), 16)
+                            .unwrap_or_default()
+                    } else {
+                        0
+                    };
+                    let identity = match self.api.uuid {
+                        Some(f) if f(g.handle, id.as_mut_ptr(), 96) == 0 => uuid(&string(&id)),
+                        _ => 0,
+                    };
+                    (bus, identity)
+                };
                 gpuschlopf::Card {
                     bus,
                     free: c.memory.as_ref().map_or(0, |m| m.free >> 20),
@@ -296,7 +311,7 @@ impl Session {
                     load: c.load.unwrap_or(101) as u64,
                     temp: c.temp,
                     display: number(self.api.display, g.handle) != Some(0),
-                    uuid: g.uuid,
+                    uuid,
                 }
             })
             .collect()

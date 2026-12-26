@@ -1,12 +1,12 @@
-# GpuSchlopf r16
+# GPUSchlopf r21
 
-Der [Projektkodex](KODEX.md) beschreibt die nächste Generation. Die Tray-Bedienung und die automatische Updateprüfung sind in r16 noch nicht enthalten.
+[TENTAKEL 1.1](TENTAKEL.md) ergänzt Transport 5 um eine reine Statusleitung. Die bisherigen Wege 3 und 4 bleiben erhalten. Die Windows-Laufprüfung und der Nachweis auf echter Hardware sind offen. Die Prüfung umfasst die Schnittstelle. Tray und automatische Updates bleiben Ziele des [Projektkodex](KODEX.md).
 
-[Probelauf](LIESMICH.txt) · r16 enthält ausschließlich Quellcode, Buildskripte und Dokumentation. Dienst starten.cmd baut vor dem Start lokal im optimierten Release-Profil.
+r21 ist der eingefrorene Quellstand für TENTAKEL 1.1.0. Der Vertrag in TENTAKEL.md, die Beispielantworten und die Tests bilden die Referenz. Änderungen am Dienst erfordern einen neuen, getrennt geprüften Stand. Keine automatische Aktualisierung. Bei einem Wechsel den alten Ordner getrennt behalten und die gemeinsamen Betriebsdaten im Stillstand sichern. Vor der produktiven Nutzung müssen die Windows-Prozessleitung und echte GPU-Arbeit einschließlich Fehlerbehandlung und Konkurrenz auf dem Zielrechner geprüft sein.
 
-Vor dem Wechsel alle Modellprozesse regulär beenden. [Kühlpause, Zusatzzeit und Wiederanlauf](DIENST.md) beachten.
+Seit r19 schreibt GPUSchlopf pro vollständig gemeldetem Schritt einen dauerhaften Eintrag ins TENTAKEL-Auftragsbuch. Die Zeit- und Platzbuchung bleibt getrennt. Siehe TENTAKEL.md für das Wiederanlaufverhalten.
 
-`Papierlauf.cmd` prüft den vereinbarten DepotSchlopf-Stand für eine einzelne Papieranalyse und zeigt die Kartenbilanz vor und nach dem Test. Einen laufenden r16-Dienst offen lassen. Vorher den bisherigen DepotSchlopf-Dienst regulär schließen. [Voraussetzungen und Auswertung](LIESMICH.txt).
+Der historische Papierlauf für PR 799 ist keine aktuelle Einbauanweisung. Kein Start von DepotSchlopf für die Schnittstellenprüfung erforderlich.
 
 ## Kartenbilanz ab r14
 

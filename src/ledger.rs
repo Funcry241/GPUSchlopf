@@ -1,6 +1,7 @@
 use super::*;
 use std::collections::HashMap;
 mod platz;
+mod tentakel;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum State {
     Promised,
@@ -20,6 +21,7 @@ struct Lease {
     model: u64,
 }
 pub(super) struct Ledger {
+    orders: tentakel::Orders,
     dir: PathBuf,
     journal: File,
     verified: std::collections::HashSet<u64>,
@@ -149,6 +151,7 @@ impl Ledger {
         let platzbuch = platz::journal(dir, &plaetze)?;
         Ok(Self {
             dir: dir.into(),
+            orders: tentakel::Orders::open(dir)?,
             journal,
             verified: Default::default(),
             start: std::time::Instant::now(),
@@ -239,6 +242,12 @@ impl Ledger {
     }
     pub fn handle(&mut self, id: u64, f: Frame, cards: &[Card], stamp: u64) -> io::Result<Frame> {
         let [op, bus, size, model, headroom, _, _, _] = f;
+        if op == 0 {
+            self.orders.disconnect(id)?;
+        }
+        if (20..=27).contains(&op) {
+            return self.tentakel(id, f, cards, stamp);
+        }
         let denied = [1; 8];
         if matches!(op, 10..=14) || (op == 0 && self.plaetze.contains_key(&id)) {
             return self.platz(id, f, cards, stamp);

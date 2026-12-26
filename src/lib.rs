@@ -7,6 +7,7 @@ mod ledger;
 pub mod leitung;
 mod plan;
 mod prozess;
+pub mod tentakel;
 use interprocess::local_socket::{prelude::*, GenericNamespaced, ListenerOptions, Stream};
 use memmap2::{Mmap, MmapMut};
 pub use plan::{Job, Plan};
@@ -51,14 +52,14 @@ pub struct Card {
 }
 pub type Frame = [u64; 8];
 const VERSION: u64 = 3;
-fn read(s: &mut Stream) -> io::Result<Frame> {
+fn read(s: &mut impl Read) -> io::Result<Frame> {
     let mut b = [0; 64];
     s.read_exact(&mut b)?;
     Ok(std::array::from_fn(|i| {
         u64::from_le_bytes(b[i * 8..i * 8 + 8].try_into().unwrap())
     }))
 }
-fn write(s: &mut Stream, f: Frame) -> io::Result<()> {
+fn write(s: &mut impl Write, f: Frame) -> io::Result<()> {
     let mut b = [0; 64];
     for (v, w) in f.iter().zip(b.as_chunks_mut::<8>().0) {
         w.copy_from_slice(&v.to_le_bytes())
@@ -248,7 +249,7 @@ impl Core {
         if matches!(f[0], 0 | 14) {
             self.sampled = None
         }
-        if matches!(f[0], 0 | 1 | 3 | 14) || (matches!(f[0], 2 | 5 | 10) && r[0] == 0) {
+        if matches!(f[0], 0 | 1 | 3 | 14) || (matches!(f[0], 2 | 5 | 10 | 21 | 26) && r[0] == 0) {
             publish(&mut self.map, &self.cards, self.stamp, &self.book)
         }
         Ok(r)
@@ -273,7 +274,7 @@ impl Core {
             }
             return Ok(Some(r));
         }
-        let needs_sensor = matches!(f[0], 1 | 3)
+        let needs_sensor = matches!(f[0], 1 | 3 | 20..=24)
             || (matches!(f[0], 2 | 7 | 10 | 12)
                 && !self
                     .sampled
@@ -282,7 +283,9 @@ impl Core {
             return self.dispatch(id, f).map(Some);
         }
         if self.pending.is_empty() {
-            self.book.reap()?;
+            if f[0] != 20 {
+                self.book.reap()?;
+            }
             if !self.voraus {
                 self.sensor.try_send(()).map_err(io::Error::other)?
             }
@@ -310,6 +313,13 @@ impl Core {
                 return Ok(());
             }
         }
+        if !self.pending.is_empty() && self.pending.iter().all(|(_, f, _)| f[0] == 20) {
+            // Der reine Statusabruf verändert weder das Lagebild noch die Bilanz.
+            for (id, f, ack) in self.pending.drain(..) {
+                let _ = ack.try_send(self.book.dispatch(id, f, &cards, stamp)?);
+            }
+            return Ok(());
+        }
         self.sampled = Some(start);
         self.stamp = stamp;
         self.book.plan.messen(&cards);
@@ -325,22 +335,41 @@ impl Core {
     }
 }
 fn erlaubt(version: u64, op: u64) -> bool {
-    matches!((version, op), (3, 1..=9 | 15) | (4, 10..=13))
+    matches!((version, op), (3, 1..=9 | 15) | (4, 10..=13) | (5, 20..=27))
 }
-fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
+fn peer(mut s: impl Read + Write, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
     let h = read(&mut s)?;
     // Protokoll 4 ergänzt 3 und lässt dessen Aufrufe unverändert.
     let version = h[1];
-    if h[0] != 0 || !(VERSION..=4).contains(&version) {
+    if h[0] != 0
+        || !(VERSION..=5).contains(&version)
+        || (version == 5 && !matches!(h, tentakel::OLD | tentakel::HELLO | tentakel::READ_ONLY))
+    {
         return Ok(());
     }
-    write(&mut s, [0, version, epoch, id, 0, 0, 0, 0])?;
+    write(
+        &mut s,
+        [
+            0,
+            version,
+            epoch,
+            id,
+            if version == 5 { 1 } else { 0 },
+            if version == 5 { h[3] } else { 0 },
+            0,
+            if version == 5 { h[5] } else { 0 },
+        ],
+    )?;
     let (ack, rx) = mpsc::sync_channel(1);
+    let mut admitted = false;
     while let Ok(f) = read(&mut s) {
         if f[0] == 0 {
             break;
         }
-        if !erlaubt(version, f[0]) {
+        if (h == tentakel::READ_ONLY && f[0] != 20)
+            || !erlaubt(version, f[0])
+            || (admitted && f[0] == 21)
+        {
             if write(&mut s, [1, 0, 0, 0, 0, 0, 0, 0]).is_err() {
                 break;
             }
@@ -361,7 +390,10 @@ fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
             Some(r) => r,
             None => rx.recv().map_err(io::Error::other)?,
         };
-        if f[0] == 11 && reply[0] == 0 {
+        if f[0] == 21 && reply[0] == 0 {
+            admitted = true;
+        }
+        if matches!(f[0], 11 | 22) && reply[0] == 0 {
             watch(&core, id);
         }
         if write(&mut s, reply).is_err() {
@@ -369,8 +401,12 @@ fn peer(mut s: Stream, id: u64, epoch: u64, core: Shared) -> io::Result<()> {
         }
     }
     let mut c = core.lock().map_err(|_| io::Error::other("Planer"))?;
-    if !c.failed {
-        c.dispatch(id, [0; 8])?;
+    if !c.failed && (version != 5 || admitted) {
+        if let Err(e) = c.dispatch(id, [0; 8]) {
+            c.failed = true;
+            let _ = c.sensor.try_send(());
+            return Err(e);
+        }
     }
     Ok(())
 }
