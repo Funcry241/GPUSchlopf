@@ -1,11 +1,20 @@
-GPUSchlopf · Tray 1.0 für r21 · Windows x64 · TENTAKEL 1.1.0
+GPUSchlopf · Tray 1.1.0 für r21 · Windows x64 · TENTAKEL 1.1.0
 
-Erster Start
+Wechsel von Tray 1.0
+1. Alle GPU-Aufträge und Modellprozesse abschließen. Rechtsklick auf die bisherige Krake → Kontrolliert beenden.
+2. Das ZIP entpacken und GPUSchlopf-Tray.exe im bisherigen Ordner durch die neue Datei ersetzen. Den gleichen vollständigen Pfad beibehalten, damit der Autostart weiter passt.
+3. Die neue GPUSchlopf-Tray.exe dort einmal starten. Im Rechtsklickmenü stehen Tray 1.1.0 und der Stand der Updates.
+
+Automatische Programmupdates
+Die Krake sucht drei Minuten nach dem Start und danach alle zehn Minuten auf GitHub nach einer höheren Tray-Version. Nach zwei erfolgreichen Windows-Prüfungen baut sie die neue Version lokal. Sie wechselt erst im Leerlauf. Autostart und Dienstpause bleiben erhalten. Bei einem gemeldeten Startfehler innerhalb von 30 Sekunden kehrt sie zur vorherigen Version zurück. Ohne Verbindung oder bei fehlenden Werkzeugen läuft die vorhandene Version weiter.
+Für künftige Updates brauchst du einen beschreibbaren Ordner, Windows PowerShell 5.1, Git, Rust mit Cargo für MSVC x64 und die Visual Studio C++ Build Tools mit Windows SDK. Die Abfrage der Softwareversion erfordert keinen Klick. „Jetzt prüfen“ fragt zusätzlich die GPU-Messwerte ab. Der r21-Dienstkern bleibt unverändert.
+
+Erster Start ohne bisherige Krake
 1. Alle GPU-Aufträge abschließen und Modellprozesse regulär beenden. Erst dann das bisherige Fenster von 02-Dienst.cmd schließen. Die Tray-Version beendet keine fremde Instanz.
 2. ZIP vollständig an einen dauerhaften Ort entpacken, etwa direkt in den vorhandenen Ordner 20261226_02. Das ZIP enthält den eigenen Unterordner GPUSchlopf-Tray.
 3. GPUSchlopf-Tray.exe aus diesem Unterordner als normaler Benutzer starten. Das Programm startet den Dienst selbst. 02-Dienst.cmd bleibt geschlossen.
 4. Rechts unten neben der Uhr nach der Krake suchen, ggf. den Pfeil für ausgeblendete Symbole öffnen. Die Krake lässt sich aus dem Überlauf in die Taskleiste ziehen. Erneuter Start derselben EXE öffnet bei laufender Oberfläche das Menü.
-5. Mit Rechtsklick „Jetzt prüfen“ wählen. „Bereit“ und plausible Werte für Temperatur und Speicher prüfen. Für eine unabhängige Statusabfrage kann die bisherige 03-Status.cmd genutzt werden.
+5. Bei Bedarf mit Rechtsklick „Jetzt prüfen“ wählen. „Bereit“ und plausible Werte für Temperatur und Speicher prüfen. Für eine unabhängige Statusabfrage kann die bisherige 03-Status.cmd genutzt werden.
 
 Autostart und Einstellungen
 Beim ersten empfangenen Dienststatus trägt die Oberfläche den vollständigen EXE-Pfad für dieses Windows-Benutzerkonto ein. Der Start erfolgt nach der Anmeldung. Unter Einstellungen → Mit Windows starten lässt sich der Eintrag entfernen und wieder anlegen. Windows-Richtlinien und die Deaktivierung über den Task-Manager können den Start verhindern. Dateien erst nach Ausschalten des Autostarts verschieben.

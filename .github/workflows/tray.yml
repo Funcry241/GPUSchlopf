@@ -1,0 +1,61 @@
+name: Tray für Windows x64
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tray:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Rust und Abhängigkeiten vorbereiten
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE) { throw 'Rust-Installation fehlgeschlagen' }
+          rustup override set stable-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { throw 'Rust-Auswahl fehlgeschlagen' }
+          cargo fetch --locked
+      - name: Native Tray-Fassung bauen und Bibliothek prüfen
+        env:
+          CARGO_NET_OFFLINE: 'true'
+          RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
+        run: |
+          $bau = (Resolve-Path ./Tray/build-windows.ps1).Path
+          Push-Location -LiteralPath $env:RUNNER_TEMP
+          try {
+            $vorher = $PWD.Path
+            & $bau -Tests
+            if ($PWD.Path -ne $vorher) { throw 'Arbeitsordner wurde geaendert' }
+          } finally { Pop-Location }
+      - name: Versionsausgabe der GUI prüfen
+        run: |
+          $version = (Get-Content -LiteralPath Tray/VERSION -Raw) -creplace '\r?\n\z', ''
+          if ($version -cnotmatch '\A(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\z') {
+            throw 'Ungueltige Tray-Version'
+          }
+          $exe = (Resolve-Path ./Tray/GPUSchlopf-Tray.exe).Path
+          $info = [Diagnostics.ProcessStartInfo]::new($exe, '--tray-version')
+          $info.UseShellExecute = $false
+          $info.RedirectStandardOutput = $true
+          $prozess = [Diagnostics.Process]::Start($info)
+          try {
+            $ausgabe = $prozess.StandardOutput.ReadToEndAsync()
+            if (!$prozess.WaitForExit(10000)) { $prozess.Kill(); throw 'Versionsabfrage haengt' }
+            if ($prozess.ExitCode -ne 0 -or ($ausgabe.Result -creplace '\r?\n\z', '') -cne $version) {
+              throw 'Falsche Tray-Version oder Startfehler'
+            }
+          } finally { $prozess.Dispose() }
+      - name: Aktualisierung unter Windows prüfen
+        run: '& ./Tray/update_tests.ps1'

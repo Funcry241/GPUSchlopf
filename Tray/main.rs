@@ -3,13 +3,25 @@
 mod hardware;
 mod messwerte;
 mod nv;
+mod update;
 mod win;
 extern "C" {
-    fn tray_main() -> i32;
+    fn tray_main(trial: i32, version: *const u16) -> i32;
 }
 fn main() {
-    if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new("--host")) {
-        std::process::exit(unsafe { tray_main() });
+    let mode = std::env::args_os().nth(1);
+    let command = mode.as_ref().and_then(|v| v.to_str());
+    if command == Some("--tray-version") {
+        println!("{}", update::VERSION.trim());
+        return;
+    }
+    if command != Some("--host") {
+        let version: Vec<u16> = format!("GPUSchlopf  ·  r21  ·  Tray {}\0", update::VERSION.trim())
+            .encode_utf16()
+            .collect();
+        std::process::exit(unsafe {
+            tray_main((command == Some("--nach-update")) as i32, version.as_ptr())
+        });
     }
     let run = || -> Result<(), String> {
         let dir = gpuschlopf::home().map_err(|e| e.to_string())?;

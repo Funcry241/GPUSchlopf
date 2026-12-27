@@ -26,7 +26,8 @@ append('lib.rs','mod tray;')
 append('tentakel/tests.rs',Path('tray_tests.rs').read_text())
 append('ledger/tentakel.rs',Path('view.rs').read_text())
 shutil.copyfile('host.rs',s/'tray.rs')
-shutil.copyfile('main.rs',s/'main.rs')
+for file in ('main.rs','update.rs','update.ps1','build-windows.ps1','VERSION'):
+ shutil.copyfile(file,s/file)
 if 'test' in sys.argv:
  sp.run(['cargo','test','--offline','--locked','--lib'],cwd=out,check=True)
  sys.exit()

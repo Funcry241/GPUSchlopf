@@ -12,6 +12,12 @@
 #define DATA (WM_APP+2)
 #define EXITED (WM_APP+3)
 #define AGAIN (WM_APP+4)
+#define UPDATE_RESULT (WM_APP+5)
+#define UPDATE_TIMER 3
+#define CHECK_MINUTES 10
+extern int tray_check_update(int busy);
+extern int tray_update_ready(void);
+extern int tray_update_finish(int install);
 #define COUNT(x) (sizeof(x)/sizeof(*(x)))
 static HWND wnd;
 static UINT taskbar;
@@ -27,6 +33,16 @@ static const wchar_t run[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static const wchar_t pref[]=L"Software\\GPUSchlopf\\Tray";
 static const wchar_t entry[]=L"GPUSchlopf-Tray";
 static int state=3,closing,checking,known,visible,retries,waiting;
+static int checking_update, trial, startup_failed;
+static const wchar_t *version_text;
+static const wchar_t *update_status=L"Updates · erste Suche nach 3 Minuten";
+int tray_update_result(int code){
+ return PostMessageW(wnd,UPDATE_RESULT,(WPARAM)(INT_PTR)code,0);
+}
+static void postpone(void){
+ tray_update_finish(0);
+ update_status=L"Update wartet auf Leerlauf";
+}
 static void info(const wchar_t *s,UINT flags){
  wchar_t copy[2048];StringCchCopyW(copy,COUNT(copy),s);
  MessageBoxW(wnd,copy,title,MB_OK|MB_SETFOREGROUND|flags);
@@ -89,7 +105,7 @@ static void render(wchar_t *msg){
  stamp.QuadPart-=ms*10000;
  now.dwLowDateTime=stamp.LowPart;now.dwHighDateTime=stamp.HighPart;
  FileTimeToLocalFileTime(&now,&local);FileTimeToSystemTime(&local,&t);
- int first=!known;
+ int first=!known;trial=0;
  state=msg[1]-L'0';known=1;
  int welcome=first&&!flag(L"Konfiguriert");
  if(first){if(flag(L"Pause"))save(L"Pause",0);setup();}
@@ -146,6 +162,7 @@ static void start(void){
 fail:
  if(worker){release(output);output=NULL;ResumeThread(worker);WaitForSingleObject(worker,INFINITE);release(worker);listen=NULL;}
  release(input);release(send);release(output);release(listen);release(err);
+ if(trial){startup_failed=1;DestroyWindow(wnd);return;}
  note(4,L"Dienststart fehlgeschlagen. EXE und Zugriffsrechte prüfen.");
 }
 static void request(int action){
@@ -162,10 +179,33 @@ static void request(int action){
  if(action){closing=action;note(3,L"Prüfe das sichere Beenden …");}
  else {waiting=checking=1;SetTimer(wnd,1,7500,NULL);}
 }
+// Das geprüfte Paket ist vorbereitet. Nur der Host darf den Leerlauf
+// bestätigen. Eine neue Zusage ist nach seinem erfolgreichen Q gesperrt.
+static void offer_update(int status){
+ if(!checking_update)return;
+ checking_update=0;
+ if(status==2){postpone();return;}
+ if(status==-2){update_status=L"Update · lokalen Bau prüfen (Git, Rust, C++ und SDK)";return;}
+ if(status==-3){update_status=L"Update wartet auf Windows-Prüfungen";return;}
+ if(status!=1){
+  update_status=status==0?L"Updates · auf aktuellem Stand":L"Updates · Prüfung fehlgeschlagen";
+  return;
+ }
+ if(!tray_update_ready())return;
+ if(closing||checking||waiting||trial){postpone();return;}
+ if(!child){
+  if(flag(L"Pause")&&tray_update_finish(1)){DestroyWindow(wnd);return;}
+  postpone();return;
+ }
+ if(!known||state==2||state==4){postpone();return;}
+ request(3);
+ if(closing!=3)postpone();
+}
 static void menu(void){
  HMENU m=CreatePopupMenu(),settings=CreatePopupMenu();POINT p;GetCursorPos(&p);
  UINT lock=(checking||closing)?MF_GRAYED:0;
- AppendMenuW(m,MF_GRAYED,0,L"GPUSchlopf  ·  r21");
+ AppendMenuW(m,MF_GRAYED,0,version_text);
+ AppendMenuW(m,MF_GRAYED,0,update_status);
  AppendMenuW(m,MF_SEPARATOR,0,NULL);
  AppendMenuW(m,0,1,L"Status anzeigen");
  AppendMenuW(m,lock|((!child||!known)?MF_GRAYED:0),2,checking?L"Prüfung läuft …":L"Jetzt prüfen");
@@ -194,7 +234,16 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
   if(lp==WM_RBUTTONUP||lp==WM_CONTEXTMENU)menu();
   else if(lp==WM_LBUTTONUP)info(text,MB_ICONINFORMATION);
   return 0;
+ case UPDATE_RESULT:offer_update((int)(INT_PTR)wp);return 0;
  case WM_TIMER:
+  if(wp==UPDATE_TIMER){
+   SetTimer(h,UPDATE_TIMER,CHECK_MINUTES*60000,NULL);
+   if(!checking_update&&!closing&&!trial){
+    int busy=checking||waiting||(child?(!known||state==2||state==4):!flag(L"Pause"));
+    checking_update=tray_check_update(busy);
+    update_status=checking_update?L"Updates · Suche läuft …":L"Updates · Suche nicht möglich";
+   }
+  }
   if(wp==1){KillTimer(h,1);checking=0;note(4,L"Keine rechtzeitige Antwort. Bitte erneut prüfen.");}
   if(wp==2)redraw();
   return 0;
@@ -202,6 +251,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
   wchar_t s[4096];AcquireSRWLockExclusive(&inlock);
   StringCchCopyW(s,COUNT(s),incoming);incoming[0]=0;ReleaseSRWLockExclusive(&inlock);
   if(*s=='E'){known=0;note(4,s+1);}
+  if(*s=='B'&&closing==3){closing=0;postpone();return 0;}
   if(*s=='B'){closing=0;note(3,L"Belegt. Zuerst laufende Aufträge und Modellprozesse abschließen.");info(text,MB_ICONWARNING);}
   if(*s=='F'){waiting=checking=0;KillTimer(h,1);note(4,s+1);info(text,MB_ICONWARNING);}
   if(*s=='A')waiting=0;
@@ -214,7 +264,14 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
   if(!child||WaitForSingleObject(child,0)!=WAIT_OBJECT_0)return 0;
   release(child);release(ctrl);child=NULL;ctrl=NULL;waiting=checking=0;KillTimer(h,1);
   int intent=closing;closing=0;
-  if(intent&&wp==0){
+  if(trial){startup_failed=1;DestroyWindow(h);return 0;}
+  if(intent==3){
+   if(wp==0&&tray_update_finish(1)){DestroyWindow(h);return 0;}
+   tray_update_finish(0);
+   update_status=L"Update verschoben";
+   if(wp==0){start();return 0;}
+  }
+  if((intent==1||intent==2)&&wp==0){
    if(intent==2)DestroyWindow(h);else {save(L"Pause",1);note(0,L"Dienst deaktiviert.");}
   }else{
    if(state!=4||known)note(4,L"Dienst unerwartet beendet. Bitte Status prüfen.");
@@ -222,11 +279,13 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
   }
   return 0;}
  case WM_CLOSE:request(2);return 0;
- case WM_DESTROY:Shell_NotifyIconW(NIM_DELETE,&ni);PostQuitMessage(0);return 0;
+ case WM_DESTROY:KillTimer(h,UPDATE_TIMER);tray_update_finish(0);Shell_NotifyIconW(NIM_DELETE,&ni);PostQuitMessage(0);return 0;
  }
  return DefWindowProcW(h,msg,wp,lp);
 }
-int tray_main(void){
+int tray_main(int probe,const wchar_t *version){
+ version_text=version;
+ trial=probe;
  HINSTANCE inst=GetModuleHandleW(NULL);
  const wchar_t *cls=L"GPUSchlopf.Tray.r21.1";
  HANDLE guard=CreateMutexW(NULL,FALSE,L"Local\\GPUSchlopf.Tray.r21.1");
@@ -247,8 +306,9 @@ int tray_main(void){
  wnd=CreateWindowExW(WS_EX_TOOLWINDOW,cls,title,WS_POPUP,0,0,0,0,NULL,NULL,inst,NULL);
  if(!wnd)return 1;
  ni.cbSize=sizeof(ni);ni.hWnd=wnd;ni.uID=1;ni.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP;ni.uCallbackMessage=TRAY;
- if(flag(L"Pause"))note(0,L"Dienst deaktiviert.");else start();
+ SetTimer(wnd,UPDATE_TIMER,3*60000,NULL);
+ if(flag(L"Pause")){trial=0;note(0,L"Dienst deaktiviert.");}else start();
  MSG msg;
  while(GetMessageW(&msg,NULL,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
- release(guard);return 0;
+ release(guard);return startup_failed?1:0;
 }
