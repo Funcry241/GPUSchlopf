@@ -1,6 +1,6 @@
 # TENTAKEL 1.1
 
-GPUSchlopf r21 · API `tentakel` · Version `1.1.0` · Transport 5 · Prüfkandidat für Windows x64
+GpuSchlopf r21 · API `tentakel` · Version `1.1.0` · Transport 5 · Prüfkandidat für Windows x64
 
 ## Fester Schnittstellenstand ab r21
 
@@ -48,7 +48,13 @@ Fehlende Temperatur, unbrauchbare Speicherdaten, fehlende oder mehrdeutige Ident
 
 Ist keine Karte mit den nötigen Messwerten verfügbar oder ist die gebundene Karte für einen aktiven Auftrag nicht mehr sicher nutzbar, meldet 20 den Zustand fehler und den bestehenden Grund keine_karte. Das bedeutet hier „keine für diesen Abruf verwendbare Karte“. Ein allgemeiner Status kann bei einer anderen gesunden Karte weiterhin bereit sein. Für eigene laufende Arbeit ist die gezielte Auskunft maßgeblich.
 
-Bei einer Gerätesperre liefert der Dienst für 21 bis 24 Code 4. Keine Rechnung neu beginnen. Eine fehlgeschlagene 24 kann eine bereits begonnene Berechnung betreffen. Eigene Arbeit kontrolliert anhalten, Ende nachweisen und erst dann 25 oder 26 melden. Der Dienst erlaubt beide Meldungen auch bei ausgefallenen Sensoren. Ein laufender Auftrag kann gleichzeitig den Dienstzustand fehler und den Auftragsstatus laeuft haben. Das ist keine neue Ausführungserlaubnis.
+Bei einer Gerätesperre liefert der Dienst für 21 bis 24 Code 4. Keine Rechnung neu beginnen. Die Berechnung kann bei einer abgewiesenen 24 bereits begonnen haben. Eigene Arbeit kontrolliert anhalten und den Stillstand nachweisen. Ein laufender Auftrag kann gleichzeitig den Dienstzustand fehler und den Auftragsstatus laeuft haben. Das ist keine neue Ausführungserlaubnis.
+
+- **24 mit Code 4 abgewiesen.** Das bewilligte Fenster ist weiterhin offen. Ohne erfolgreiche 24 lehnt der Dienst 25 mit Code 1 ab. Nach belegtem Stillstand den Auftrag mit 26 und der Ursprungssitzung abschließen. Für einen Abbruch ist der Ausgang 0. Den bewilligten Schritt nie wiederholen.
+- **24 erfolgreich, danach fällt der Sensor aus.** Nach belegtem Stillstand kann 25 den Schritt oder 26 den Auftrag schließen. Beide Meldungen benötigen keine gültige Temperatur.
+- **Antwort auf 24 verloren.** Die Annahme bleibt unklar. Keine Wiederholung aus der fehlenden Antwort ableiten. Die Kennung gezielt mit 20 prüfen und einen belegten Abschluss mit 26 nachmelden.
+
+Der [separate Prüfstand](tests/blood/README.md) prüft unter anderem die abgewiesene Startbestätigung und den Wiederanlauf.
 
 Die Prüfung erfolgt an den Aufrufgrenzen. Zwischen zwei Aufrufen kann sich der Hardwarezustand ändern. Die laufende Temperaturüberwachung, Prüfung der tatsächlichen Gerätewahl und der sichere Abbau im aufrufenden Programm bleiben erforderlich.
 
@@ -76,7 +82,7 @@ C bezeichnet den Client, A den Auftrag. Alle unten fehlenden Wörter sind null. 
 | 22 C A PID | Eigenen Prozess registrieren. Antwortwort 1 enthält die Prozessstartzeit des Betriebssystems. Ersetzen nur vor Arbeit oder zwischen Schritten nach belegtem Ende des alten Prozessbaums. |
 | 23 C A Schritt Wunsch Mindestzeit | Exklusive Zeit für diesen Schritt in ms. Ab 1 lückenlos aufsteigend. Mindestzeit positiv bis min(Wunsch,180000). Antwortwort 1 ist die gewährte Dauer, Wort 2 das interne Budgetende. Es gilt die Dauer. |
 | 24 C A Schritt | Client bestätigt den tatsächlich gestarteten Rechenschritt. Erst diese Bestätigung mit lebendem Modellprozess führt zum Laufstatus. |
-| 25 C A Schritt | Schritt nach tatsächlichem Stillstand schließen. Wort 1 enthält verbuchte Dauer. Erst jetzt darf der nächste Schritt folgen. |
+| 25 C A Schritt | Mit 24 bestätigten Schritt nach tatsächlichem Stillstand schließen. Wort 1 enthält verbuchte Dauer. Erst jetzt darf der nächste Schritt folgen. |
 | 26 C A Ausgang Ursprungssitzung | Abschluss nach Ende der Rechenarbeit. 0 abgebrochen, 1 beendet ohne Ergebnis, 2 beendet mit lokal gesichertem Ergebnis. Schließt auch ein noch offenes Zeitfenster. Bei unklarem Ausgang nach Leitungsverlust darf der ursprüngliche Client den belegten Abschluss mit derselben Sitzung nachmelden. Identische Abschlussmeldung bleibt wirkungslos, Widerspruch wird abgelehnt. |
 | 27 C A | Eine noch unbekannte Kennung ausdrücklich und dauerhaft gegen spätere Annahme sperren. Schreibender Aufruf, keine Statusprobe. Bei bereits bekannter Kennung gezielt nachlesen. |
 
@@ -86,7 +92,7 @@ Antwortwort 0 hat die Codes 0 Erfolg, 1 ungültig, 2 belegt, 3 Pause mit Warteze
 
 1. Auftrag und Sitzung sichern. Platz anfragen. Die 128-Bit-UUID aus beiden Hälften als 32 Hexziffern mit Gruppen 8-4-4-4-12 und Präfix GPU- an CUDA_VISIBLE_DEVICES übergeben. Abweichende Karte sperrt die Ausführung.
 2. Eigenen Modellprozess zunächst ohne Rechenarbeit bereitstellen. Vor bestätigter 22 keine GPU-Nutzung. Der Client muss einen unbestätigt gebliebenen Prozess kontrolliert abbauen. Die Verantwortung für einen lokal gestarteten, nie registrierten Prozess bleibt beim Client.
-3. Nur eine erfolgreiche 23 berechtigt zu einem einzigen Schritt. Die Zeit konservativ ab Anfrage messen. Vorbereitende Modellprobe und sonstige GPU-Arbeit einschließen. Nach Beginn 24 bestätigen. Auf Fristablauf oder Verbindungsverlust keine weiteren Schritte starten. GPUSchlopf erzwingt keinen Prozessabbruch.
+3. Nur eine erfolgreiche 23 berechtigt zu einem einzigen Schritt. Die Zeit konservativ ab Anfrage messen. Vorbereitende Modellprobe und sonstige GPU-Arbeit einschließen. Nach Beginn 24 bestätigen. Auf Fristablauf oder Verbindungsverlust keine weiteren Schritte starten. GpuSchlopf erzwingt keinen Prozessabbruch.
 4. Stillstand bestätigen, Ergebnis lokal sichern, 25 beziehungsweise 26 senden und Modellprozess kontrolliert beenden. Ressourcen bleiben bis zum nachgewiesenen Prozessende gebunden. Der Dienst startet keine fachliche Wiederholung.
 5. Bei unklarer Annahme zuerst 20 mit A lesen. Unbekannt beweist keine Nichtannahme. 27 kann das Rennen gegen eine verspätete 21 atomar entscheiden. Danach erneut lesen. Nie den allgemeinen Status zur Freigabe eines eigenen Auftrags verwenden.
 

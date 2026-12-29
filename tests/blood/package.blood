@@ -1,0 +1,6 @@
+Package {
+    name: "tentakel"
+    toolchain: "0.0.26"
+    caps: []
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

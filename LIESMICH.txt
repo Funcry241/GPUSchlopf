@@ -1,4 +1,4 @@
-GPUSchlopf r21 · TENTAKEL 1.1
+GpuSchlopf r21 · TENTAKEL 1.1
 
 Für diese Fassung gilt TENTAKEL.md. Der folgende Einzeltest ist ausschließlich historisch.
 

@@ -1,4 +1,6 @@
 //! TENTAKEL am Blood-Dienst: am Buch mit vorgegebenen Messwerten und über die echte Leitung.
+#[path = "blood/gegenprobe.rs"]
+mod gegenprobe;
 mod gemeinsam;
 use gemeinsam::*;
 use gpuschlopf::{
