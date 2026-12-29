@@ -84,6 +84,7 @@ assert p.wait(120) == 0
 alt.wait(5)
 assert frage("--status-v1", "1") == 0
 assert len(dienste()) == 2
+assert (ziel / "vcruntime140.dll").exists()
 assert autostart() == f'"{ziel}\\GpuSchlopf-Tray.exe"', autostart()
 
 # Gleiche Fassung: nichts tun. Neue Fassung: ersetzen. Defekte Fassung: zurück und merken.

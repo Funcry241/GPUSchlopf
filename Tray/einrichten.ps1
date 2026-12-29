@@ -8,7 +8,7 @@ $ProgressPreference = 'SilentlyContinue'
 if (-not $env:LOCALAPPDATA) { throw 'Benutzerverzeichnis fehlt' }
 $ziel = Join-Path $env:LOCALAPPDATA 'Programs\GpuSchlopf'
 $vorher = Join-Path $ziel 'vorher'
-$dateien = 'gpuschlopf.exe', 'GpuSchlopf-Tray.exe', 'einrichten.ps1', 'VERSION'
+$dateien = 'gpuschlopf.exe', 'GpuSchlopf-Tray.exe', 'einrichten.ps1', 'vcruntime140.dll', 'VERSION'
 $tray = Join-Path $ziel 'GpuSchlopf-Tray.exe'
 $dienst = Join-Path $ziel 'gpuschlopf.exe'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
@@ -32,7 +32,7 @@ function Entpacken($neu, $ordner) {
         if ("$($neu.Summe)" -ne 'sha256:' + (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash) { throw 'Der Download ist unvollständig oder verändert.' }
     }
     Expand-Archive -LiteralPath $zip -DestinationPath "$ordner\neu"
-    foreach ($d in $dateien[0..2]) { if (-not (Test-Path -LiteralPath "$ordner\neu\$d")) { throw "Im Paket fehlt $d" } }
+    foreach ($d in $dateien[0..3]) { if (-not (Test-Path -LiteralPath "$ordner\neu\$d")) { throw "Im Paket fehlt $d" } }
     Set-Content -LiteralPath "$ordner\neu\VERSION" $neu.Name -Encoding ASCII
     "$ordner\neu"
 }
