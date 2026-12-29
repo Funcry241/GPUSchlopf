@@ -1,0 +1,24 @@
+namespace gpuschlopf_budget
+
+/// Zufällige Buchungen gegen eine langsame, aber offensichtlich richtige Zählung.
+test "nie mehr als 180 s in 600 s" (seed: u64, mut random: std.Tape) {
+    let spans: Vec<Span> = []
+    let t: u64 = 0
+    let before: u64 = 0
+    for _i in 0..40 {
+        t += random.pick(90_000)
+        let split = random.pick(spans.len() + 1)
+        let all = spans.view_of()
+        let d = rest_c(all[0..split], all[split..all.len()], t, 1 + random.pick(180_000), 180_000, 600_000)
+        if d > 0 {
+            spans.push(Span { start: t, end: t + d, before })
+            before += d
+            t += d
+        }
+        let left = minus(t, 600_000)
+        let sum: u64 = 0
+        for s in spans { if s.end > left { sum += s.end - std.num.max(s.start, left) } }
+        assert sum <= 180_000
+        assert sum == used(spans, [], left)
+    }
+}

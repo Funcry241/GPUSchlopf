@@ -1,0 +1,41 @@
+name: Blood-Zeitbudget
+on:
+  pull_request:
+    paths: ["blood/**", "src/blood.rs", "src/budget.rs", ".github/workflows/blood.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  blood:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Blood 0.0.26 installieren
+        run: |
+          curl.exe -fsSL -o "$env:RUNNER_TEMP\install.ps1" https://raw.githubusercontent.com/anomalyco/blood/v0.0.26/tools/install/install.ps1
+          & "$env:RUNNER_TEMP\install.ps1" -Version 0.0.26 -ExpectedSha256 99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb
+          "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -Append $env:GITHUB_PATH
+      - run: blood check && blood test && blood build gpuschlopf_budget --emit cdylib -o gpuschlopf_budget.dll
+        working-directory: blood
+      - name: Rust und Blood vergleichen
+        run: cargo test --release --locked --lib -- --ignored blood --nocapture
+        env:
+          GPUSCHLOPF_BLOOD_LIB: ${{ github.workspace }}\blood\gpuschlopf_budget.dll
+      - name: Alle Tests mit zugeschaltetem Blood
+        run: |
+          cargo test --locked --no-run
+          # Cargo legt Test-EXE je nach Version in verschiedene Ordner.
+          Get-ChildItem target\debug -Recurse -Filter *.exe | ForEach-Object DirectoryName | Sort-Object -Unique |
+            ForEach-Object { Copy-Item blood\gpuschlopf_budget.dll $_ }
+          cargo test --locked -- --nocapture 2>&1 | Tee-Object lauf.txt
+          if ($LASTEXITCODE) { exit 1 }
+          if (-not (Select-String -Quiet "Zeitbudget: Blood" lauf.txt)) { exit 1 }
+          if (Select-String -Quiet "Blood nicht geladen" lauf.txt) { exit 1 }
+        env:
+          GPUSCHLOPF_BLOOD: 1

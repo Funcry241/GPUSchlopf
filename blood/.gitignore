@@ -1,8 +1,7 @@
 .blood/
-/app
-*.exe
 *.dll
-*.so.1
+*.so
 *.lib
 *.exp
+*.pdb
 *.obj

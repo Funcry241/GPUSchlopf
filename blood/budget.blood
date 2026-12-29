@@ -1,0 +1,58 @@
+/// Gleitendes Zeitbudget als C-Bibliothek für `src/blood.rs`. Rust führt das Zeitbuch und reicht
+/// Fenster und Grenzen herein. Hier gibt es weder Zustand noch eigene Grenzwerte.
+namespace gpuschlopf_budget
+
+/// Ein Rechenfenster und die Summe aller Fenster davor. Gleicher Aufbau wie `Span` in Rust.
+@repr(C) @derive(Copy)
+pub struct Span { start: u64, end: u64, before: u64 }
+
+/// Ein Ringpuffer kommt als zwei Stücke: erst `a`, dann `b`.
+fn at(a: [Span], b: [Span], i: u64) -> Span { if i < a.len() { a[i] } else { b[i - a.len()] } }
+
+fn minus(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+fn used(a: [Span], b: [Span], left: u64) -> u64 {
+    let n = a.len() + b.len()
+    if n == 0 { return 0 }
+    let last = at(a, b, n - 1)
+    if last.end <= left { return 0 }
+    let lo: u64 = 0
+    let hi: u64 = n
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if at(a, b, mid).end <= left { lo = mid + 1 } else { hi = mid }
+    }
+    let cut = at(a, b, lo)
+    last.before + (last.end - last.start) - cut.before - minus(left, cut.start)
+}
+
+fn fits(a: [Span], b: [Span], t: u64, d: u64, limit: u64, window: u64) -> bool {
+    if d == 0 || d > limit || t > std.u64.MAX - d { return false }
+    let n = a.len() + b.len()
+    if n > 0 && at(a, b, n - 1).end > t { return false }
+    used(a, b, minus(t + d, window)) <= limit - d
+}
+
+/// Aufbau der Schnittstelle. Rust lehnt jede andere Zahl ab.
+@export("gpuschlopf_budget_version")
+pub fn version() -> u32 { 1 }
+
+/// 1, wenn die Dauer `d` ab `t` ins Budget passt, sonst 0.
+@export("gpuschlopf_budget_fits")
+pub fn fits_c(a: [Span], b: [Span], t: u64, d: u64, limit: u64, window: u64) -> u32 {
+    if fits(a, b, t, d, limit, window) { 1 } else { 0 }
+}
+
+/// Größte jetzt mögliche Dauer bis zum Wunsch, 0 ohne Restzeit.
+@export("gpuschlopf_budget_rest")
+pub fn rest_c(a: [Span], b: [Span], t: u64, wunsch: u64, limit: u64, window: u64) -> u64 {
+    let w = std.num.min(wunsch, limit)
+    if fits(a, b, t, w, limit, window) { return w }
+    let ja: u64 = 0
+    let nein: u64 = w + 1
+    while nein - ja > 1 {
+        let d = ja + (nein - ja) / 2
+        if fits(a, b, t, d, limit, window) { ja = d } else { nein = d }
+    }
+    ja
+}

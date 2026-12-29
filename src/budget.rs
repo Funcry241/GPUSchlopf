@@ -1,4 +1,5 @@
 use super::*;
+use crate::blood::{Blood, Span};
 use std::collections::HashMap;
 const WINDOW: u64 = 600_000;
 pub const LIMIT: u64 = 180_000;
@@ -6,28 +7,39 @@ pub const EXTRA: u64 = 20_000;
 // Kumulierte Dauer vor dem jeweiligen Intervall. Der erste angeschnittene
 // Eintrag ist per Binärsuche auffindbar, auch nach vielen kurzen Warmstarts.
 #[derive(Default)]
-struct History(std::collections::VecDeque<(u64, u64, u64)>);
+struct History(std::collections::VecDeque<Span>);
 impl History {
     fn push(&mut self, a: u64, b: u64) {
         while self
             .0
             .front()
-            .is_some_and(|x| x.1 <= a.saturating_sub(WINDOW))
+            .is_some_and(|x| x.end <= a.saturating_sub(WINDOW))
         {
             self.0.pop_front();
         }
-        let before = self.0.back().map_or(0, |&(s, e, p)| p + (e - s));
-        self.0.push_back((a, b, before));
+        let before = self.0.back().map_or(0, |x| x.before + (x.end - x.start));
+        self.0.push_back(Span {
+            start: a,
+            end: b,
+            before,
+        });
     }
     fn used(&self, left: u64) -> u64 {
-        let Some(&(s, e, p)) = self.0.back() else {
+        let Some(&Span {
+            start: s,
+            end: e,
+            before: p,
+        }) = self.0.back()
+        else {
             return 0;
         };
         if e <= left {
             return 0;
         }
-        let i = self.0.partition_point(|x| x.1 <= left);
-        let (a, _, before) = self.0[i];
+        let i = self.0.partition_point(|x| x.end <= left);
+        let Span {
+            start: a, before, ..
+        } = self.0[i];
         p + (e - s) - before - left.saturating_sub(a)
     }
 }
@@ -36,6 +48,7 @@ pub struct Budget {
     log: File,
     kurz: Option<(u64, u64, u64)>,
     pub origin: u64,
+    blood: Option<&'static Blood>,
 }
 impl Budget {
     pub fn open(dir: &Path) -> io::Result<Self> {
@@ -46,6 +59,7 @@ impl Budget {
             log,
             kurz: None,
             origin: 0,
+            blood: None,
         };
         let bytes = fs::read(&path)?;
         let complete = bytes.iter().rposition(|b| *b == 10).map_or(0, |i| i + 1);
@@ -70,7 +84,7 @@ impl Budget {
                     .get_mut(&m)
                     .and_then(|v| v.0.back_mut())
                     .ok_or_else(|| io::Error::other("Buchung fehlt"))?;
-                last.1 = last.1.max(e);
+                last.end = last.end.max(e);
                 b.origin = b.origin.max(e);
                 continue;
             }
@@ -87,8 +101,8 @@ impl Budget {
             };
             // Gleicher Beginn: Das Fenster wurde mit der tatsächlichen Dauer geschlossen.
             if let Some(v) = b.history.get_mut(&model).and_then(|h| h.0.back_mut()) {
-                if v.0 == start && end > start {
-                    v.1 = end;
+                if v.start == start && end > start {
+                    v.end = end;
                     b.origin = b.origin.max(end);
                     continue;
                 }
@@ -100,6 +114,8 @@ impl Budget {
             let h = b.history.entry(model).or_default();
             h.push(start, end);
         }
+        // Den Wiederanlauf prüft immer Rust.
+        b.blood = crate::blood::active();
         Ok(b)
     }
     // Pro Modell höchstens ein laufendes Zeitfenster. Während eines neuen
@@ -115,8 +131,12 @@ impl Budget {
             return false;
         }
         self.history.get(&m).is_none_or(|h| {
-            h.0.back().is_none_or(|x| x.1 <= t)
-                && (bonus || h.used(end.saturating_sub(WINDOW)) <= LIMIT - d)
+            h.0.back().is_none_or(|x| x.end <= t)
+                && (bonus
+                    || self
+                        .blood
+                        .and_then(|b| b.fits(&h.0, t, d, LIMIT, WINDOW))
+                        .unwrap_or_else(|| h.used(end.saturating_sub(WINDOW)) <= LIMIT - d))
         })
     }
     pub fn flush_pause(&mut self) -> io::Result<()> {
@@ -127,7 +147,7 @@ impl Budget {
     }
     pub fn stop(&mut self, model: u64, t: u64) -> io::Result<()> {
         self.flush_pause()?;
-        if let Some((_, end, _)) = self.history.get_mut(&model).and_then(|h| h.0.back_mut()) {
+        if let Some(Span { end, .. }) = self.history.get_mut(&model).and_then(|h| h.0.back_mut()) {
             if t > *end {
                 self.log.write_all(format!("+ {model} {t}\n").as_bytes())?;
 
@@ -143,15 +163,15 @@ impl Budget {
             .get_mut(&m)
             .and_then(|h| h.0.back_mut())
             .ok_or_else(|| io::Error::other("Buchung fehlt"))?;
-        let end = t.max(v.0 + 1);
-        if end > v.1 {
+        let end = t.max(v.start + 1);
+        if end > v.end {
             return self.stop(m, end);
         }
         // Nur eine Verkürzung darf auf die nächste Buchung warten.
         // Bei Abbruch bleibt damit höchstens das volle Fenster berechnet.
-        if end < v.1 {
-            v.1 = end;
-            self.kurz = Some((m, v.0, end));
+        if end < v.end {
+            v.end = end;
+            self.kurz = Some((m, v.start, end));
         }
         Ok(())
     }
@@ -179,14 +199,19 @@ impl Budget {
         self.log
             .write_all(format!("{m} {start} {end}\n").as_bytes())?;
         if let Some(v) = self.history.get_mut(&m).and_then(|h| h.0.back_mut()) {
-            if v.0 == start {
-                v.1 = end;
+            if v.start == start {
+                v.end = end;
             }
         }
         Ok(())
     }
     /// Größte jetzt mögliche Dauer bis zum Wunsch, 0 ohne Restzeit.
     pub fn rest(&self, m: u64, t: u64, wunsch: u64) -> u64 {
+        if let (Some(b), Some(h)) = (self.blood, self.history.get(&m)) {
+            if let Some(d) = b.rest(&h.0, t, wunsch, LIMIT, WINDOW) {
+                return d;
+            }
+        }
         if self.fits(m, t, wunsch.min(LIMIT)) {
             return wunsch.min(LIMIT);
         }
@@ -207,7 +232,7 @@ impl Budget {
             .history
             .get(&m)
             .and_then(|h| h.0.back())
-            .map_or(0, |v| v.1.saturating_sub(t));
+            .map_or(0, |v| v.end.saturating_sub(t));
         let (mut nein, mut ja) = (0, ende + WINDOW);
         while ja - nein > 1 {
             let w = nein + (ja - nein) / 2;
@@ -266,4 +291,59 @@ fn warme_verkuerzung_und_wiederanlauf() -> io::Result<()> {
     assert_eq!(b.rest(1, 12, LIMIT), LIMIT - 11);
     drop(b);
     fs::remove_dir_all(d)
+}
+
+/// Braucht die gebaute Bibliothek: `GPUSCHLOPF_BLOOD_LIB=<Pfad> cargo test -- --ignored blood`.
+#[test]
+#[ignore = "braucht die Blood-Bibliothek"]
+fn blood_rechnet_wie_rust() -> io::Result<()> {
+    let lib = std::env::var_os("GPUSCHLOPF_BLOOD_LIB").expect("GPUSCHLOPF_BLOOD_LIB fehlt");
+    let blood: &'static Blood = Box::leak(Box::new(Blood::load(Path::new(&lib)).unwrap()));
+    let dir = std::env::temp_dir().join(format!("blood-{}-{}", std::process::id(), now()));
+    fs::create_dir(&dir)?;
+    let mut b = Budget::open(&dir)?;
+    let (mut t, mut x, mut knapp) = (0, 88172645463325252u64, 0);
+    let mut zufall = |n: u64| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x % n
+    };
+    for runde in 0..20_000 {
+        // Kurze und lange Fenster wechseln, damit der Ringpuffer wächst und umläuft.
+        let kurz = runde / 1000 % 2 == 0;
+        t += zufall(if kurz { 200 } else { 60_000 });
+        let m = zufall(3);
+        let wunsch = zufall(if kurz { 300 } else { 200_000 });
+        let antwort = |b: &mut Budget, wer| {
+            b.blood = wer;
+            (
+                b.rest(m, t, wunsch),
+                b.fits(m, t, wunsch),
+                b.warten(m, t, wunsch.clamp(1, LIMIT)),
+            )
+        };
+        let rust = antwort(&mut b, None);
+        assert_eq!(rust, antwort(&mut b, Some(blood)), "Runde {runde}");
+        knapp += u64::from(rust.0 > 0 && rust.0 < wunsch.min(LIMIT));
+        if rust.0 > 0 {
+            b.charge(m, t, rust.0)?;
+            t += rust.0 / 3;
+        }
+    }
+    assert!(knapp > 100, "Zu wenige Grenzfälle: {knapp}");
+    let mut dauer = [0; 2];
+    for _ in 0..5 {
+        for (i, wer) in [None, Some(blood)].into_iter().enumerate() {
+            b.blood = wer;
+            let start = std::time::Instant::now();
+            for i in 0..200_000 {
+                std::hint::black_box(b.rest(i % 3, t + i, 150_000));
+            }
+            dauer[i] += start.elapsed().as_nanos() / 1_000_000;
+        }
+    }
+    println!("Restzeitfrage: Rust {} ns, Blood {} ns", dauer[0], dauer[1]);
+    drop(b);
+    fs::remove_dir_all(dir)
 }
