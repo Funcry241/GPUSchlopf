@@ -1,0 +1,148 @@
+/// Hintergrundprozess für das Symbol neben der Uhr (Tray/tray.c). Je Zeile ein
+/// Buchstabe und Text: S Stand, A Antwort auf „Jetzt prüfen“, F Prüfung
+/// fehlgeschlagen, B noch belegt, E Ende mit Fehler. Von der Eingabe: R prüfen,
+/// Q beenden. Kein eigener Takt, gemeldet wird nur bei Änderungen.
+namespace gpuschlopf
+
+fn Kern.melden(k: Kern) { if k.wirt { let _ = k.meldung.try_send(1) } }
+
+fn Kern.beantwortet(mut k: Kern) {
+    k.antworten = k.antworten - 1
+    if k.verwaist { k.melden() }
+}
+
+fn Buch.beschaeftigt(b: Buch) -> bool {
+    b.items.len() > 0 || b.plaetze.len() > 0 || b.orders.active.len() > 0
+}
+
+/// 1 bereit, 2 rechnet, 3 eingeschränkt, 4 Störung.
+fn Buch.stand(b: Buch, cards: [Card]) -> u64 needs { std.sys.Fs, Sys } {
+    let z = b.status(Schluessel { c: 1, j: 0 }, cards)[1]
+    if z == 4 { return 4 }
+    if b.beschaeftigt() { z = 3 }
+    for k in b.orders.active.values_view() {
+        let s = b.status(k, cards)[1]
+        if s == 4 { return 4 }
+        if s == 2 { z = 2 }
+    }
+    z
+}
+
+fn Kern.ansicht(k: Kern) -> str needs { std.sys.Fs, std.sys.Clock, Sys } {
+    let s = "${k.buch.stand(k.schau)} ${(std.sys.Clock.now() - k.schau_ns) / 1_000_000}"
+    if k.schau.len() == 0 { s.push("|Keine GPU-Messwerte verfügbar") }
+    for c in k.schau {
+        let grad = if c.temp is .Some(t) { "$t" } else { "–" }
+        let mem = if c.total > 0 && c.free <= c.total { "${c.total - c.free} / ${c.total} MiB" } else { "–" }
+        let pci: Vec<u8> = []
+        pci.push_hex(c.bus, 8, .Upper)
+        s.push("|$grad °C · $mem · PCI ${pci.to_str() ?? "–"}")
+    }
+    s
+}
+
+/// Beendet den Dienst nur ohne offene Zusagen, Plätze, Aufträge und Antworten.
+/// Unter der Sperre, damit bis zum Ende keine neue Zusage entsteht.
+fn Kern.beenden(k: Kern) needs { std.sys.Process } {
+    if k.antworten == 0 && k.offen.len_linear() == 0 && !k.buch.beschaeftigt() { std.sys.Process.exit(0) }
+}
+
+/// Dieselbe Frage von außen, auch an einen älteren Dienst: Bücher und Lagebild.
+pub fn belegt(dir: str) -> bool needs { std.sys.Fs } fails { Halt } {
+    if !d_da("$dir/adresse")? { return false }
+    if zusagen_laden(dir)?.len() > 0 || plaetze_laden(dir)?.len() > 0 { return true }
+    for e in d_liste(dir)? {
+        if e.name.starts_with("lage-") {
+            let .Some(b) = lage("$dir/${e.name}")? else { return true }
+            for i in 0u64..std.num.min(wort(b, 16), 10) { if wort(b, 24 + 48 * i + 40) > 0 { return true } }
+        }
+    }
+    false
+}
+
+linear struct Melder { kern: std.sync.Shared<std.sync.Mutex<Kern>>, meldungen: std.sync.Channel<u8> }
+
+linear struct Leser { kern: std.sync.Shared<std.sync.Mutex<Kern>>, dir: str }
+
+pub fn wirt_starten(dir: str, kern: std.sync.Shared<std.sync.Mutex<Kern>>, move meldungen: std.sync.Channel<u8>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Threads, Sys, Netz } {
+    kern.with_mutex { mut k => k.melden() }
+    let a = std.sys.Thread.spawn(Melder { kern: kern.share(), meldungen: move meldungen }) { move m => berichten(move m) }
+    match move a {
+        .Ok(x) => kern.with_mutex { mut k => k.faden(move x) },
+        .Err(x) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move x
+            let Melder { kern, meldungen } = move arg
+            std.sync.Channel.release(move meldungen)
+            std.sync.Shared.release_mutex_with(move kern) { move k => kern_ende(move k) }
+            anhalten(Halt { text: "Anzeige nicht gestartet" })
+        },
+    }
+    let b = std.sys.Thread.spawn(Leser { kern: kern.share(), dir: dir.clone() }) { move l => befolgen(move l) }
+    match move b {
+        .Ok(x) => kern.with_mutex { mut k => k.faden(move x) },
+        .Err(x) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move x
+            let Leser { kern, .. } = move arg
+            std.sync.Shared.release_mutex_with(move kern) { move k => kern_ende(move k) }
+            anhalten(Halt { text: "Anzeige nicht gestartet" })
+        },
+    }
+}
+
+priv fn zeile_senden(t: str) -> bool needs { std.sys.Stdio } { (try std.sys.Stdio.write_out("$t\n")) is .Ok(_) }
+
+priv fn berichten(move m: Melder) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, Sys } {
+    let Melder { kern, meldungen } = move m
+    while true {
+        let _ = meldungen.recv() catch { std.sync.ChannelClosed { .. } => break }
+        // Ohne Symbol arbeitet der Dienst weiter, bis nichts mehr offen ist.
+        let text: Option<str> = kern.with_mutex { mut k =>
+            if k.verwaist {
+                k.beenden()
+                .None
+            } else {
+                .Some(k.ansicht())
+            }
+        }
+        if text is .Some(t) {
+            if !zeile_senden("S$t") {
+                kern.with_mutex { mut k =>
+                    k.verwaist = true
+                    k.melden()
+                }
+            }
+        }
+    }
+    std.sync.Channel.release(move meldungen)
+    std.sync.Shared.release_mutex_with(move kern) { move k => kern_ende(move k) }
+}
+
+priv fn befolgen(move l: Leser) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, Sys, Netz } {
+    let Leser { kern, dir } = move l
+    let b = std.bytes.Bytes.new()
+    while true {
+        b.clear()
+        let n = std.sys.Stdio.read_in_max(mut b, 1) catch { _ => 0 }
+        if n == 0 { break }
+        let c = b.view_of()[0]
+        if c == 81 {
+            kern.with_mutex { mut k => k.beenden() }
+            let _ = zeile_senden("B")
+            kern.with_mutex { mut k => k.melden() }
+        } else if c == 82 {
+            let r = try status_v1(dir, 1, .None)
+            match r {
+                .Ok(_) => {
+                    let t = kern.with_mutex { mut k => k.ansicht() }
+                    let _ = zeile_senden("A$t")
+                }
+                .Err(e) => { let _ = zeile_senden("F${e.text}") }
+            }
+        }
+    }
+    kern.with_mutex { mut k =>
+        k.verwaist = true
+        k.melden()
+    }
+    std.sync.Shared.release_mutex_with(move kern) { move k => kern_ende(move k) }
+}

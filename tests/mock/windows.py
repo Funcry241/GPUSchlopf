@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 
 root = Path.cwd()
@@ -57,3 +58,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 raise RuntimeError(f"Zweiter Start: {zweiter.returncode}")
         finally:
             dienst.kill()
+    subprocess.run([sys.executable, "-X", "utf8", root / "tests/mock/wirt.py", exe], check=True, env=env, timeout=100)
+    test = root / "target/mock/paket"
+    subprocess.run(["cmd", "/d", "/c", root / "Tray/bauen.cmd", exe, test, "Test"], check=True)
+    subprocess.run([sys.executable, "-X", "utf8", root / "tests/mock/einrichten.py", test], check=True, env=env, timeout=600)

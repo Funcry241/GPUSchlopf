@@ -27,6 +27,15 @@ pub linear struct Kern {
     epoch: u64
     zahl: u64 = 0
     faeden: Vec<std.sys.Thread<()>>
+    /// Läuft als Hintergrundprozess des Symbols neben der Uhr, siehe wirt.blood.
+    wirt: bool
+    meldung: std.sync.Sink<u8>
+    /// Letzte Messwerte für die Anzeige, auch aus reinen Statusabfragen.
+    schau: Vec<Card>
+    schau_ns: u64
+    /// Noch nicht vollständig gesendete Antworten.
+    antworten: u64 = 0
+    verwaist: bool = false
 }
 
 fn Kern.anstossen(k: Kern) fails { Halt } {
@@ -44,6 +53,7 @@ pub fn Kern.dispatch(mut k: Kern, id: u64, f: [u64; 8]) -> [u64; 8] needs { std.
     // Warmhalten und Fortsetzen ändern keines der veröffentlichten Felder.
     let zeigen = match op { 0 | 1 | 3 | 14 => true, 2 | 5 | 10 | 21 | 26 => r[0] == 0, _ => false }
     if zeigen { k.zeigen()? }
+    k.melden()
     r
 }
 
@@ -77,6 +87,10 @@ pub fn Kern.request(mut k: Kern, id: u64, f: [u64; 8], antwort: std.sync.Sink<[u
 
 pub fn Kern.measured(mut k: Kern, stamp: u64, beginn: u64, cards: Vec<Card>) needs { std.sys.Fs, std.sys.Clock, Sys, Netz } fails { Halt } {
     if cards.len() > 10 { fail Halt { text: "Ungültige Dienstmessung" } }
+    if k.wirt {
+        k.schau = cards.clone()
+        k.schau_ns = std.sys.Clock.now()
+    }
     // Eine inzwischen angeforderte frische Messung hat ihren eigenen Auftrag.
     // Ein vor dem Abmelden begonnenes Ergebnis ist ungültig.
     if k.voraus {
@@ -112,6 +126,7 @@ pub fn Kern.measured(mut k: Kern, stamp: u64, beginn: u64, cards: Vec<Card>) nee
         std.sync.Sink.release(move antwort)
     }
     if fehler is .Some(e) { fail e.clone() }
+    k.melden()
 }
 
 fn Kern.faden(mut k: Kern, move t: std.sys.Thread<()>) {
@@ -133,8 +148,9 @@ pub fn erlaubt(version: u64, op: u64) -> bool {
 
 /// Ein Fehler im Buch hält den ganzen Dienst an. Der Neustart liest das
 /// Journal, offene Zusagen bleiben dabei gesperrt.
-priv fn anhalten(e: Halt) needs { std.sys.Stdio, std.sys.Process } {
+pub fn anhalten(e: Halt) needs { std.sys.Stdio, std.sys.Process } {
     std.sys.Stdio.eprintln(e.text)
+    let _ = try std.sys.Stdio.write_out("E${e.text}\n")
     std.sys.Process.exit(1)
 }
 
@@ -162,11 +178,12 @@ priv fn anruf(h: u64, kern: std.sync.Shared<std.sync.Mutex<Kern>>) needs { std.s
 }
 
 /// Der Dienst endet nur mit dem Prozess, der letzte Verweis fällt nie vorher.
-priv fn kern_ende(move k: Kern) needs { std.sys.Fs, Sys } {
-    let Kern { buch, bild, offen, sensor, faeden, .. } = move k
+pub fn kern_ende(move k: Kern) needs { std.sys.Fs, Sys } {
+    let Kern { buch, bild, offen, sensor, meldung, faeden, .. } = move k
     Buch.zu(move buch)
     Lagebild.zu(move bild)
     std.sync.Sink.release(move sensor)
+    std.sync.Sink.release(move meldung)
     offen.drain_with() { move w =>
         let Wartet { antwort, .. } = move w
         std.sync.Sink.release(move antwort)
@@ -182,15 +199,15 @@ priv fn gespraech(h: u64, kern: std.sync.Shared<std.sync.Mutex<Kern>>) needs { s
     let neu = gleich(g, [0, 5, 1, 1, 0, 0, 0, 0])
     let nur_lesen = gleich(g, [0, 5, 1, 1, 0, 1, 0, 0])
     if v == 5 && !neu && !nur_lesen && !gleich(g, [0, 5, 1, 0, 0, 0, 0, 0]) { return }
-    let (id, epoch) = kern.with_mutex { mut k =>
+    let (id, epoch, wirt) = kern.with_mutex { mut k =>
         let id = k.epoch.wrapping_add(k.zahl)
         k.zahl = k.zahl + 1
-        (id, k.epoch)
+        (id, k.epoch, k.wirt)
     }
     let gruss: [u64; 8] = if v == 5 { [0u64, v, epoch, id, 1, g[3], 0, g[5]] } else { [0u64, v, epoch, id, 0, 0, 0, 0] }
     if !senden(h, gruss) { return }
     let kanal: std.sync.Channel<[u64; 8]> = std.sync.Channel.new(1)
-    let r = try aufrufe(h, kern, id, v, nur_lesen, kanal)
+    let r = try aufrufe(h, kern, id, v, nur_lesen, wirt, kanal)
     std.sync.Channel.release(move kanal)
     if r is .Err(e) { fail e.clone() }
     // Lesende Leitungen und abgelehnte Aufträge hinterlassen nichts.
@@ -200,7 +217,7 @@ priv fn gespraech(h: u64, kern: std.sync.Shared<std.sync.Mutex<Kern>>) needs { s
 }
 
 /// `true`, sobald auf dieser Leitung ein Auftrag angenommen wurde.
-priv fn aufrufe(h: u64, kern: std.sync.Shared<std.sync.Mutex<Kern>>, id: u64, v: u64, nur_lesen: bool, kanal: std.sync.Channel<[u64; 8]>) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Threads, Sys, Netz } fails { Halt } {
+priv fn aufrufe(h: u64, kern: std.sync.Shared<std.sync.Mutex<Kern>>, id: u64, v: u64, nur_lesen: bool, wirt: bool, kanal: std.sync.Channel<[u64; 8]>) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Threads, Sys, Netz } fails { Halt } {
     let angenommen = false
     let antwort = kanal.sink()
     defer std.sync.Sink.release(move antwort)
@@ -212,13 +229,18 @@ priv fn aufrufe(h: u64, kern: std.sync.Shared<std.sync.Mutex<Kern>>, id: u64, v:
             if !senden(h, code(1)) { return angenommen }
             continue
         }
-        let sofort = kern.with_mutex { mut k => k.request(id, f, antwort)? }
+        let sofort = kern.with_mutex { mut k =>
+            if wirt { k.antworten = k.antworten + 1 }
+            k.request(id, f, antwort)?
+        }
         let r = if sofort is .Some(x) { x } else {
             kanal.recv() catch { std.sync.ChannelClosed { .. } => return angenommen }
         }
         if op == 21 && r[0] == 0 { angenommen = true }
         if (op == 11 || op == 22) && r[0] == 0 { beobachten(kern, id) }
-        if !senden(h, r) { return angenommen }
+        let gesendet = senden(h, r)
+        if wirt { kern.with_mutex { mut k => k.beantwortet() } }
+        if !gesendet { return angenommen }
     }
     angenommen
 }
@@ -265,7 +287,7 @@ priv fn tuer(move t: Tuer) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std
 @derive(Show)
 pub struct Ende { code: u8, text: str }
 
-pub fn dienst(dir: str) -> Ende needs { Sensor, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Threads, Sys, Netz } {
+pub fn dienst(dir: str, wirt: bool) -> Ende needs { Sensor, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Threads, Sys, Netz } {
     std.sys.Fs.make_dir_all(dir) catch { e => return Ende { code: 4, text: "$e" } }
     let sperre = std.sys.Fs.open("$dir/dienst", .ReadWriteCreate) catch { e => return Ende { code: 4, text: "$e" } }
     defer std.sys.Fs.close_quiet(move sperre)
@@ -276,14 +298,14 @@ pub fn dienst(dir: str) -> Ende needs { Sensor, std.sys.Fs, std.sys.Clock, std.s
             Ende { code: 4, text: "Instanzsperre nicht verfügbar" }
         }
     }
-    let r = try betrieb(dir)
+    let r = try betrieb(dir, wirt)
     match r {
         .Ok(e) => e.clone(),
         .Err(e) => Ende { code: 4, text: e.text.clone() },
     }
 }
 
-priv fn betrieb(dir: str) -> Ende needs { Sensor, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Threads, Sys, Netz } fails { Halt } {
+priv fn betrieb(dir: str, wirt: bool) -> Ende needs { Sensor, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Threads, Sys, Netz } fails { Halt } {
     let epoch = std.sys.Clock.wall().ns.to_u64()
     let name = "gpuschlopf-$epoch"
     let h = horchen(name)
@@ -308,10 +330,13 @@ priv fn betrieb(dir: str) -> Ende needs { Sensor, std.sys.Fs, std.sys.Clock, std
     let besitzer = buch.besitzer()
     d_neu("$dir/adresse", name)?
     let auftrag: std.sync.Channel<u8> = std.sync.Channel.new(1)
+    let meldungen: std.sync.Channel<u8> = std.sync.Channel.new(1)
     let kern = std.sync.Shared.new_mutex(Kern {
-        buch: move buch, bild: move bild, cards: move cards, stamp, offen: Vec.new_linear()
-        sensor: auftrag.sink(), epoch, faeden: Vec.new_linear()
+        buch: move buch, bild: move bild, schau: cards.clone(), schau_ns: std.sys.Clock.now()
+        cards: move cards, stamp, offen: Vec.new_linear(), sensor: auftrag.sink(), epoch
+        faeden: Vec.new_linear(), wirt, meldung: meldungen.sink()
     })
+    if wirt { wirt_starten(dir, kern, move meldungen) } else { std.sync.Channel.release(move meldungen) }
     for id in besitzer { beobachten(kern, id) }
     let breiter = breit("\\\\.\\pipe\\$name")
     for i in 0u64..2 {

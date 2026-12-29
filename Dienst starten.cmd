@@ -1,11 +1,15 @@
 @echo off
+rem Ein Doppelklick richtet GpuSchlopf ein, aktualisiert und startet es.
 setlocal
-cd /d "%~dp0" || goto fehler
-call tools.cmd || goto fehler
-".\target\release\gpuschlopf.exe" --dienst
-if errorlevel 1 goto fehler
+set "SKRIPT=%~dp0Tray\einrichten.ps1"
+if exist "%SKRIPT%" goto los
+set "SKRIPT=%TEMP%\gpuschlopf-einrichten.ps1"
+curl.exe -fsSL -o "%SKRIPT%" https://github.com/Funcry241/GpuSchlopf/releases/latest/download/einrichten.ps1 || goto fehler
+:los
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SKRIPT%" || goto fehler
+timeout /t 5 >nul
 exit /b 0
 :fehler
-echo Dienst nicht gestartet oder abgebrochen. Bitte die Meldung oben sichern.
+echo Bitte die Meldung oben sichern.
 pause
 exit /b 1

@@ -9,7 +9,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         shell: cmd
@@ -39,40 +39,53 @@ jobs:
           cd blood
           call blood build gpuschlopf.probe.main -o ..\target\blood\probe.exe
       - run: cargo test --locked --all-targets --no-fail-fast
-      - name: Zwei simulierte GPUs · keine Veröffentlichung
+      - name: Zwei simulierte GPUs, Symbol und Einrichtung
         run: |
           cargo build --locked --example pruefung || exit /b 1
           python -X utf8 tests/mock/windows.py
+      - name: Paket für Windows x64
+        shell: pwsh
+        run: |
+          cmd /d /c Tray\bauen.cmd target\release\gpuschlopf.exe target\paket "r21.$env:GITHUB_RUN_NUMBER"
+          if ($LASTEXITCODE) { exit 1 }
+          mkdir target\fertig | Out-Null
+          Compress-Archive target\paket\* target\fertig\GpuSchlopf-Windows-x64.zip
+          Copy-Item Tray\einrichten.ps1 target\fertig
+          Copy-Item "Dienst starten.cmd" target\fertig\GpuSchlopf-starten.cmd
+          llvm-readobj --coff-imports target\paket\gpuschlopf.exe target\paket\GpuSchlopf-Tray.exe | Select-String "Name: .*dll"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: fertig
+          path: target/fertig
+          retention-days: 7
 
-  quelle-r15:
-    name: r15 Quellarchiv
+  # Nach grünen Tests auf main liegt das Paket als neueste Fassung bereit. Nur wenn sich
+  # am Programm etwas geändert hat, sonst lädt jeder Rechner dasselbe noch einmal.
+  bereitstellen:
     needs: windows
-    if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'r15: Abschluss ')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FASSUNG: r21.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Quellcode aus dem geprüften Commit archivieren
+          fetch-depth: 0
+      - name: Paket veröffentlichen
         run: |
           set -euo pipefail
-          zip=GPUSchlopf-r15-Quellcode.zip
-          git archive --format=zip --prefix=GPUSchlopf-r15/ -o "$zip" "$GITHUB_SHA"
-          unzip -tq "$zip"
-          unzip -Z1 "$zip" > dateien.txt
-          if grep -Eiv '(/$|\.(rs|toml|lock|md|cmd|txt|py|yml|gitignore)$)' dateien.txt; then exit 1; fi
-          for name in '.cargo/config.toml' 'Dienst starten.cmd' 'Bilanz anzeigen.cmd' LIESMICH.txt Cargo.lock Cargo.toml src/main.rs; do
-            grep -Fxq "GPUSchlopf-r15/$name" dateien.txt
-          done
-          sha256sum "$zip" | tee summe.txt
-          printf 'Quellcode für den lokalen, hardwareoptimierten Build. Archiv entpacken und LIESMICH.txt lesen.\n\nGeprüfter Commit %s\n\nSHA-256\n\n' "$GITHUB_SHA" > hinweise.md
-          sed 's/^/    /' summe.txt >> hinweise.md
-      - name: Quellarchiv als r15 veröffentlichen
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create r15 GPUSchlopf-r15-Quellcode.zip --target "$GITHUB_SHA" --title "GpuSchlopf r15 · Quellcode" --notes-file hinweise.md
-          gh release view r15 --json url,assets,tagName
+          alt=$(git tag --list 'r21.*' --sort=-v:refname | head -n 1)
+          if [ -n "$alt" ] && git diff --quiet "$alt" HEAD -- blood Tray 'Dienst starten.cmd' ':!*.md' ':!blood/tests.blood' ':!blood/probe.blood'; then
+            echo "Programm unverändert seit $alt"
+            exit 0
+          fi
+          gh run download "$GITHUB_RUN_ID" -n fertig -D fertig
+          cd fertig
+          printf 'Fertiges Programm für Windows x64, gebaut aus %s.\n\n`GpuSchlopf-starten.cmd` herunterladen und doppelt anklicken. Das genügt auch für spätere Fassungen.\n\n' "$GITHUB_SHA" > ../hinweise.md
+          sha256sum * | sed 's/^/    /' >> ../hinweise.md
+          gh release create "$FASSUNG" * --latest --target "$GITHUB_SHA" --title "GpuSchlopf $FASSUNG" --notes-file ../hinweise.md

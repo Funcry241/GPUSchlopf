@@ -6,6 +6,7 @@ Vergabe, Zeitbudget, Reihenfolge, TENTAKEL, Prozessüberwachung, Steuerleitung, 
 |---|---|
 | `main` | Programmstart, `--dienst`, `--status-v1`, `--bilanz`, Anzeige |
 | `dienst` | Verbindungen, Sensorauftrag, Betrieb |
+| `wirt` | Meldungen an das Symbol neben der Uhr (`--host`) |
 | `leitung` | Pipe und Lagebild |
 | `vergabe`, `platz`, `auftrag` | Protokoll 3, 4 und TENTAKEL mit ihren Büchern |
 | `budget`, `plan` | Rechenzeit und Reihenfolge |

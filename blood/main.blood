@@ -1,5 +1,6 @@
 /// GpuSchlopf. Ohne Argument die Anzeige, `--dienst` für die Vergabe,
-/// `--status-v1 CLIENT [AUFTRAG]` und `--bilanz` als Abfragen.
+/// `--status-v1 CLIENT [AUFTRAG]`, `--bilanz` und `--belegt` als Abfragen,
+/// `--host` für das Symbol neben der Uhr.
 namespace gpuschlopf
 
 /// Treibersitzung als Sensor des Dienstes.
@@ -133,10 +134,15 @@ pub fn main() -> u8 needs { std.sys.Threads } {
     provide { std.sys.Host, std.Unsafe } {
         provide { Sys, Netz, Lader, Technik, Nvml, Com } {
             let a = std.sys.Env.arg(0) ?? ""
-            if a == "--dienst" {
+            if a == "--belegt" {
+                return if belegt(heim()) catch { _ => true } { 1 } else { 0 }
+            }
+            if a == "--dienst" || a == "--host" {
+                let wirt = a == "--host"
                 let s = Sitzung.open() catch {
                     e => {
                         std.sys.Stdio.eprintln(e.text)
+                        if wirt { sagen("E${e.text}\n") }
                         return 2
                     }
                 }
@@ -145,8 +151,9 @@ pub fn main() -> u8 needs { std.sys.Threads } {
                     std.sys.Stdio.eprintln("Benutzerverzeichnis fehlt")
                     return 4
                 }
-                let e = provide { Treiber(s) } { dienst(dir) }
+                let e = provide { Treiber(s) } { dienst(dir, wirt) }
                 std.sys.Stdio.eprintln(e.text)
+                if wirt { sagen("E${e.text}\n") }
                 return e.code
             }
             if a == "--status-v1" { abfrage(false) } else if a == "--bilanz" { abfrage(true) } else { anzeige() }
