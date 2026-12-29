@@ -58,36 +58,6 @@ jobs:
           path: target/fertig
           retention-days: 7
 
-  # Vorübergehend: Rechner ohne jedes Bauwerkzeug.
-  frisch:
-    runs-on: windows-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - shell: cmd
-        run: call Tray\paket.cmd blood target\paket
-      - shell: pwsh
-        run: |
-          Rename-Item 'C:\Program Files\LLVM' LLVM-weg
-          Rename-Item 'C:\Program Files\Microsoft Visual Studio' VS-weg
-          Rename-Item 'C:\ProgramData\Microsoft\VisualStudio\Packages\_Instances' _Instances-weg
-          Rename-Item 'C:\Program Files (x86)\Windows Kits\10\Lib' Lib-weg -ErrorAction Continue
-          Rename-Item 'C:\Program Files (x86)\Windows Kits\10\Include' Include-weg -ErrorAction Continue
-          Get-Command clang -All -ErrorAction SilentlyContinue | Format-List Source
-          curl.exe -fsSL -o "$env:RUNNER_TEMP\bt.exe" https://aka.ms/vs/17/release/vs_BuildTools.exe
-          $p = Start-Process "$env:RUNNER_TEMP\bt.exe" -Wait -PassThru -ArgumentList '--quiet --wait --norestart --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.Windows11SDK.22621'
-          "Vorbereitet $($p.ExitCode)"
-          $t = Get-Date
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File target\paket\Tray\bauen.ps1 -Ziel "$env:RUNNER_TEMP\neu" -Fassung frisch
-          "Code $LASTEXITCODE nach $((Get-Date) - $t)"
-          if ($LASTEXITCODE) { exit 1 }
-          Get-ChildItem "$env:RUNNER_TEMP\neu"
-          & "$env:RUNNER_TEMP\neu\gpuschlopf.exe" --revision
-          if ($LASTEXITCODE -ne 24) { exit 1 }
-          exit 0
-
   # Nach grünen Tests auf main liegen die geprüften Quellen als neueste Fassung bereit, gebaut wird beim Benutzer. Nur wenn sich
   # am Programm etwas geändert hat, sonst baut jeder Rechner dasselbe noch einmal.
   bereitstellen:
