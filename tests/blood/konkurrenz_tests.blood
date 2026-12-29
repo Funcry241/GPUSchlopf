@@ -1,27 +1,36 @@
 namespace tentakel
 
-// GpuSchlopf, src/ledger/platz.rs. Zwei belegte Speicherplätze, gleiche
-// Modellkennung, verschiedene Clients und Prozessbäume. Sonst alles bereit.
+// GpuSchlopf, blood/auftrag.blood und blood/platz.blood. Zwei belegte
+// Speicherplätze, gleiche Modellkennung, verschiedene Clients und Prozessbäume.
 // Jede 23 fragt Schritt 1 an. Erfolgreiche 24 ist in der Zusage enthalten.
+// Bei 26 mit offenem Fenster bedeutet ursprung, dass die Sitzungskennung
+// im Beleg stimmt. Ob die Leitung noch besteht, ist davon unabhängig.
+// Bei Zu26 hält der lebende Prozess noch Speicher, aber kein Rechenfenster.
 @derive(Copy, Eq, Hash)
-enum Platz { Bereit, Wartet, Laeuft, Nachgeholt, Abgelaufen, Getrennt, Zu25, BaumLeer }
+enum Platz {
+    Bereit, Wartet, Laeuft, Nachgeholt, Abgelaufen, Getrennt, Nachgemeldet26,
+    Zu25, Zu26, BaumLeer
+}
 @derive(Copy, Eq, Hash)
 struct Paar { links: Platz = .Bereit, rechts: Platz = .Bereit }
 @derive(Copy, Eq, Show)
-enum Vorgang { Fenster23, Ablauf, Trennung, Ende25, Prozessende }
+enum Vorgang { Fenster23, Ablauf, Trennung, Ende25, Abschluss26 { ursprung: bool }, Prozessende }
 @derive(Copy, Eq, Show)
 struct Ereignis { links: bool, art: Vorgang }
 
 @derive(Copy)
-struct Konkurrenz { zu_frueh_frei: Option<Platz> = .None }
+struct Konkurrenz { zu_frueh_frei: Option<Platz> = .None, klemmt_nach_26: bool = false }
 
-fn fenster_offen(p: Platz) -> bool { p is .Laeuft | .Nachgeholt | .Abgelaufen | .Getrennt }
+fn fenster_offen(p: Platz) -> bool {
+    p is .Laeuft | .Nachgeholt | .Abgelaufen | .Getrennt | .Nachgemeldet26
+}
 
 impl verify.Model<Paar, Ereignis> for Konkurrenz {
     fn init(_m: Self, mut out: Vec<Paar>) { out.push(Paar {}) }
 
     fn actions(_m: Self, _s: Paar, mut out: Vec<Ereignis>) {
-        for art in [Vorgang.Fenster23, .Ablauf, .Trennung, .Ende25, .Prozessende] {
+        for art in [Vorgang.Fenster23, .Ablauf, .Trennung, .Ende25, .Abschluss26 { ursprung: true },
+                    .Abschluss26 { ursprung: false }, .Prozessende] {
             out.push(Ereignis { links: true, art })
             out.push(Ereignis { links: false, art })
         }
@@ -32,42 +41,64 @@ impl verify.Model<Paar, Ereignis> for Konkurrenz {
         let q = if a.links { s.rechts } else { s.links }
         let neu: Platz = match a.art {
             .Fenster23 if p is .Bereit | .Wartet => {
-                if fenster_offen(q) && m.zu_frueh_frei != .Some(q) { .Wartet }
+                if (fenster_offen(q) && m.zu_frueh_frei != .Some(q))
+                    || (m.klemmt_nach_26 && q is .Zu26) { .Wartet }
                 else if p is .Wartet { .Nachgeholt } else { .Laeuft }
             },
             .Ablauf if p is .Laeuft | .Nachgeholt => .Abgelaufen,
             .Trennung if p is .Laeuft | .Nachgeholt | .Abgelaufen => .Getrennt,
             .Ende25 if p is .Laeuft | .Nachgeholt | .Abgelaufen => .Zu25,
-            .Prozessende if fenster_offen(p) => .BaumLeer,
+            .Abschluss26 { ursprung } if ursprung && p is .Laeuft | .Nachgeholt | .Abgelaufen => .Zu26,
+            // Nach Leitungsverlust belegt 26 nur den Ausgang. Das Fenster
+            // der alten Leitung bleibt bis zum nachgewiesenen Prozessende zugeordnet.
+            .Abschluss26 { ursprung } if ursprung && p is .Getrennt => .Nachgemeldet26,
+            .Prozessende if fenster_offen(p) || p is .Zu26 => .BaumLeer,
             _ => return .None,
         }
         if neu == p { return .None }
         if a.links { .Some(Paar { links: neu, ..s }) } else { .Some(Paar { rechts: neu, ..s }) }
     }
 
-    fn check(_m: Self, s: Paar, mut broken: Vec<verify.FailureId>) {
+    fn check(m: Self, s: Paar, mut broken: Vec<verify.FailureId>) {
         if fenster_offen(s.links) && fenster_offen(s.rechts) {
             broken.push(verify.FailureId.invariant("23", .Custom("Doppelfenster")))
+        }
+        // 26 auf der ursprünglichen Leitung genügt auch vor dem Prozessende.
+        for links in [true, false] {
+            let p = if links { s.links } else { s.rechts }
+            let q = if links { s.rechts } else { s.links }
+            if q is .Zu26 && p is .Wartet {
+                let ziel = if links { Paar { links: .Nachgeholt, ..s } }
+                           else { Paar { rechts: .Nachgeholt, ..s } }
+                if verify.Model.step(m, s, Ereignis { links, art: .Fenster23 }) != .Some(ziel) {
+                    broken.push(verify.FailureId.invariant("26", .Custom("FensterBlockiert")))
+                }
+            }
         }
     }
 }
 
 test "Konkurrenz um dasselbe Modell und erneute 23 nach Ablehnung" {
     let graph = verify.spec<Konkurrenz, Paar, Ereignis>(Konkurrenz {}).explore(.{ name: "Konkurrenz" })
-    assert graph.states_len() == 41
-    assert graph.generated_edges() == 96
+    assert graph.is_exhausted()
+    assert graph.states_len() == 68
+    assert graph.generated_edges() == 192
     let uebernahmen: u64 = 0
     for i in 0..graph.states_len() {
         if graph.get_cloned(i) is .Some(s) {
-            if s.links is .Nachgeholt && s.rechts is .Zu25 | .BaumLeer { uebernahmen += 1 }
-            if s.rechts is .Nachgeholt && s.links is .Zu25 | .BaumLeer { uebernahmen += 1 }
+            if s.links is .Nachgeholt && s.rechts is .Zu25 | .Zu26 | .BaumLeer { uebernahmen += 1 }
+            if s.rechts is .Nachgeholt && s.links is .Zu25 | .Zu26 | .BaumLeer { uebernahmen += 1 }
+            for links in [true, false] {
+                let fremd = Ereignis { links, art: .Abschluss26 { ursprung: false } }
+                assert verify.Model.step(Konkurrenz {}, s, fremd) is .None
+            }
         }
     }
-    assert uebernahmen == 4 // Beide Richtungen, jeweils nach 25 und nach belegtem Prozessende.
+    assert uebernahmen == 6 // Beide Richtungen, jeweils nach 25, 26 und belegtem Prozessende.
 }
 
-test "Konkurrenz bei vorzeitiger Freigabe nach Ablauf oder Leitungsabbruch" {
-    for p in [Platz.Abgelaufen, .Getrennt] {
+test "Konkurrenz bei vorzeitiger Freigabe nach Ablauf, Leitungsabbruch oder Nachmeldung" {
+    for p in [Platz.Abgelaufen, .Getrennt, .Nachgemeldet26] {
         let m = verify.spec<Konkurrenz, Paar, Ereignis>(Konkurrenz { zu_frueh_frei: .Some(p) })
         let lauf = m.try_explore(.{ name: "Konkurrenz" })
         verify.breaks("Freigabe", lauf.verdict, op: .Some("23"),
@@ -76,9 +107,26 @@ test "Konkurrenz bei vorzeitiger Freigabe nach Ablauf oder Leitungsabbruch" {
             assert false
             return
         }
-        let ausloeser: Vorgang = if p is .Getrennt { .Trennung } else { .Ablauf }
-        assert steps.len() == 3
-        assert steps[0].art is .Fenster23 && steps[1].art == ausloeser && steps[2].art is .Fenster23
-        assert steps[0].links == steps[1].links && steps[1].links != steps[2].links
+        let ausloeser: Vorgang = if p is .Abgelaufen { .Ablauf } else { .Trennung }
+        let ende: u64 = if p is .Nachgemeldet26 { 3 } else { 2 }
+        assert steps.len() == ende + 1
+        assert steps[0].art is .Fenster23 && steps[1].art == ausloeser && steps[ende].art is .Fenster23
+        if p is .Nachgemeldet26 { assert steps[2].art == Vorgang.Abschluss26 { ursprung: true } }
+        for i in 0..ende { assert steps[i].links != steps[ende].links }
     }
+}
+
+test "Konkurrenz bei fehlender Freigabe durch 26" {
+    let m = verify.spec<Konkurrenz, Paar, Ereignis>(Konkurrenz { klemmt_nach_26: true })
+    let lauf = m.try_explore(.{ name: "Konkurrenz" })
+    verify.breaks("Abschluss", lauf.verdict, op: .Some("26"),
+                  kind: .Some(.Custom("FensterBlockiert"))).assert_caught()
+    let .Violated { witness: .Trace { steps, .. }, .. } = lauf.verdict else {
+        assert false
+        return
+    }
+    assert steps.len() == 3
+    assert steps[0].art is .Fenster23 && steps[1].art is .Fenster23
+    assert steps[2].art == Vorgang.Abschluss26 { ursprung: true }
+    assert steps[0].links != steps[1].links && steps[0].links == steps[2].links
 }
