@@ -1,0 +1,181 @@
+namespace tentakel
+
+// Eine feste Kombination aus Client und Auftrag. Die erste 21 kann noch
+// unterwegs sein. Erst ihr Eintrag oder der einer 27 entscheidet das Rennen.
+@derive(Copy, Eq, Hash, Show)
+enum Phase {
+    Offen, Gesperrt, Abgelehnt, Reserviert, Registriert,
+    Bewilligt, Sensorfehler, Laeuft, Zwischen, Unklar, Abbruch, Ergebnis
+}
+
+@derive(Copy, Eq, Show)
+enum Aktion {
+    Lesen20, Platz21, Absage21, Anmelden22, Fenster23(u64), Start24,
+    Ausfall24, Ende25, Abbruch26, Ergebnis26, Fremd26, Sperre27,
+    Neustart, Prozessende
+}
+
+// Bewusste Fehler nur für die Gegenproben. Kein Zugriff auf den Dienst.
+@derive(Copy, Eq)
+enum Variante {
+    Normal, OffenIstAbsage, PlatzTrotzSperre, SperreTrotzPlatz, SchrittDoppelt,
+    EndeOhneStart, FensterVergessen, FreierPlatzGenuegt, FalscheSitzung, PlatzZuFruehFrei
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum Regel { Ok, Ersatz, Kennung, Folge, Start, Wiederanlauf, Ursprung, Bindung }
+
+@derive(Copy, Eq, Hash)
+struct Stand {
+    phase: Phase = .Offen,
+    schritt: u64 = 0,
+    prozess: bool = false,
+    ersatz: bool = false,
+    fehler: Regel = .Ok,
+}
+
+@derive(Copy)
+struct Vertrag { variante: Variante }
+
+fn aktiv(p: Phase) -> bool {
+    p is .Reserviert | .Registriert | .Bewilligt | .Sensorfehler | .Laeuft | .Zwischen
+}
+
+// Abgewiesene Aufrufe ohne Zustandsänderung sind im Graphen ausgelassen.
+// Ein Sensorfehler lässt das Fenster offen. Eine spätere erfolgreiche 24
+// ist technisch möglich, solange der ursprüngliche Prozess noch lebt.
+fn wechsel(v: Variante, s: Stand, a: Aktion) -> Option<Stand> {
+    let p = s.phase
+    let n = s
+    match a {
+        .Lesen20 => {
+            // Der Client prüft, ob er einen NEUEN Auftrag vorbereiten darf.
+            // Eine Statusantwort erteilt selbst niemals ein Rechenfenster.
+            n.ersatz = p is .Gesperrt | .Abgelehnt
+                || (v is .OffenIstAbsage && p is .Offen)
+                || (v is .FreierPlatzGenuegt && p is .Unklar && !s.prozess)
+        },
+        .Platz21 if p is .Offen || (v is .PlatzTrotzSperre && p is .Gesperrt) => {
+            n.phase = .Reserviert
+        },
+        .Absage21 if p is .Offen => { n.phase = .Abgelehnt },
+        .Sperre27 if p is .Offen || (v is .SperreTrotzPlatz && p is .Reserviert) => {
+            n.phase = .Gesperrt
+        },
+        .Anmelden22 if p is .Reserviert => {
+            n.phase = .Registriert
+            n.prozess = true
+        },
+        .Fenster23(k) if p is .Registriert | .Zwischen => {
+            if k != s.schritt + 1 && !(v is .SchrittDoppelt && k == s.schritt) {
+                return .None
+            }
+            n.schritt = k
+            n.phase = .Bewilligt
+        },
+        .Start24 if p is .Bewilligt | .Sensorfehler => { n.phase = .Laeuft },
+        .Ausfall24 if p is .Bewilligt => { n.phase = .Sensorfehler },
+        .Ende25 if p is .Laeuft || (v is .EndeOhneStart && p is .Sensorfehler) => {
+            n.phase = .Zwischen
+        },
+        .Neustart if aktiv(p) => {
+            n.phase = if s.schritt == 0 || v is .FensterVergessen { .Abbruch } else { .Unklar }
+        },
+        .Abbruch26 if aktiv(p) || p is .Unklar => { n.phase = .Abbruch },
+        .Ergebnis26 if s.schritt > 0 && (aktiv(p) || p is .Unklar) => {
+            n.phase = .Ergebnis
+            if v is .PlatzZuFruehFrei { n.prozess = false }
+        },
+        .Fremd26 if v is .FalscheSitzung && p is .Unklar => { n.phase = .Ergebnis },
+        .Prozessende if !aktiv(p) && s.prozess => { n.prozess = false },
+        _ => return .None,
+    }
+    if n == s { .None } else { .Some(n) }
+}
+
+// Unabhängige Bedingungen an der Kante, auch wenn ein Fehler nur kurz sichtbar wäre.
+fn pruefe(s: Stand, a: Aktion, n: Stand) -> Regel {
+    if n.ersatz && (!(s.phase is .Gesperrt | .Abgelehnt) || s.prozess) { return .Ersatz }
+    if s.phase is .Gesperrt | .Abgelehnt | .Abbruch | .Ergebnis && s.phase != n.phase {
+        return .Kennung
+    }
+    if n.phase is .Gesperrt && s.phase != n.phase && !(s.phase is .Offen) { return .Kennung }
+    if a is .Fenster23(_) && (!s.prozess || n.schritt != s.schritt + 1) { return .Folge }
+    if a is .Ende25 && !(s.phase is .Laeuft) { return .Start }
+    if a is .Neustart && aktiv(s.phase) {
+        let soll: Phase = if s.schritt > 0 { .Unklar } else { .Abbruch }
+        if n.phase != soll || n.schritt != s.schritt { return .Wiederanlauf }
+    }
+    if a is .Fremd26 && s.phase != n.phase { return .Ursprung }
+    if s.prozess && !n.prozess && !(a is .Prozessende) { return .Bindung }
+    .Ok
+}
+
+impl verify.Model<Stand, Aktion> for Vertrag {
+    fn init(_m: Self, mut out: Vec<Stand>) { out.push(Stand {}) }
+
+    fn actions(_m: Self, _s: Stand, mut out: Vec<Aktion>) {
+        for a in [Aktion.Lesen20, .Platz21, .Absage21, .Anmelden22, .Fenster23(1),
+                  .Fenster23(2), .Start24, .Ausfall24, .Ende25, .Abbruch26,
+                  .Ergebnis26, .Fremd26, .Sperre27, .Neustart, .Prozessende] {
+            out.push(a)
+        }
+    }
+
+    fn step(m: Self, s: Stand, a: Aktion) -> Option<Stand> {
+        let .Some(n) = wechsel(m.variante, s, a) else { return .None }
+        .Some(Stand { fehler: pruefe(s, a, n), ..n })
+    }
+
+    fn check(_m: Self, s: Stand, mut broken: Vec<verify.FailureId>) {
+        if !(s.fehler is .Ok) {
+            broken.push(verify.FailureId.invariant("TENTAKEL", .Custom("${s.fehler}")))
+        }
+    }
+}
+
+test "Alle erreichbaren Zustaende bis einschliesslich Schritt 2" {
+    let modell = verify.spec<Vertrag, Stand, Aktion>(Vertrag { variante: .Normal })
+    let graph = modell.explore(.{ name: "TENTAKEL" })
+    assert graph.states_len() == 29
+    assert graph.generated_edges() == 59
+    assert graph.is_exhausted()
+}
+
+fn gegenprobe(v: Variante, r: Regel, spur: [Aktion]) needs { std.test.Asserts } {
+    let modell = verify.spec<Vertrag, Stand, Aktion>(Vertrag { variante: v })
+    let lauf = modell.try_explore(.{ name: "TENTAKEL" })
+    verify.breaks("Gegenprobe", lauf.verdict, op: .Some("TENTAKEL"),
+                  kind: .Some(.Custom("$r"))).assert_caught()
+    // Die richtige Verletzung muss auf dem erwarteten kürzesten Weg eintreten.
+    let .Violated { witness: .Trace { steps, .. }, .. } = lauf.verdict else {
+        assert false
+        return
+    }
+    assert steps.len() == spur.len()
+    for i in 0..spur.len() { assert steps[i] == spur[i] }
+}
+
+test "Annahmerennen und fehlende Antwort" {
+    gegenprobe(.OffenIstAbsage, .Ersatz, [.Lesen20])
+    gegenprobe(.PlatzTrotzSperre, .Kennung, [.Sperre27, .Platz21])
+    gegenprobe(.SperreTrotzPlatz, .Kennung, [.Platz21, .Sperre27])
+}
+
+test "Schrittnummer und Startbestaetigung" {
+    gegenprobe(.SchrittDoppelt, .Folge,
+                [.Platz21, .Anmelden22, .Fenster23(1), .Start24, .Ende25, .Fenster23(1)])
+    gegenprobe(.EndeOhneStart, .Start,
+                [.Platz21, .Anmelden22, .Fenster23(1), .Ausfall24, .Ende25])
+}
+
+test "Wiederanlauf und spaeter Abschluss" {
+    gegenprobe(.FensterVergessen, .Wiederanlauf,
+                [.Platz21, .Anmelden22, .Fenster23(1), .Neustart])
+    gegenprobe(.FreierPlatzGenuegt, .Ersatz,
+                [.Platz21, .Anmelden22, .Fenster23(1), .Neustart, .Prozessende, .Lesen20])
+    gegenprobe(.FalscheSitzung, .Ursprung,
+                [.Platz21, .Anmelden22, .Fenster23(1), .Neustart, .Fremd26])
+    gegenprobe(.PlatzZuFruehFrei, .Bindung,
+                [.Platz21, .Anmelden22, .Fenster23(1), .Ergebnis26])
+}
