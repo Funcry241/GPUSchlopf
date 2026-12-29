@@ -4,7 +4,7 @@
 
 Vor dem Wechsel alle Modellprozesse regulär beenden. [Kühlpause, Zusatzzeit und Wiederanlauf](DIENST.md) beachten.
 
-`Papierlauf.cmd` prüft den vereinbarten DepotSchlopf-Stand für eine einzelne Papieranalyse und zeigt die Kartenbilanz vor und nach dem Test. Einen laufenden r18-Dienst offen lassen. Vorher den bisherigen DepotSchlopf-Dienst regulär schließen. [Voraussetzungen und Auswertung](LIESMICH.txt).
+`Papierlauf.cmd` startet bei Bedarf GPUSchlopf und prüft DepotSchlopf #798 (a49edfb) in einem frischen Papierordner mit einem synthetischen Beleg. Vorher DepotSchlopf schließen. [Voraussetzungen und Auswertung](LIESMICH.txt).
 
 ## Ereigniskanal ab r18
 
