@@ -1,0 +1,414 @@
+/// Was der Dienst vom Betriebssystem braucht: Prozesse, Jobs, Anmeldesitzung.
+/// Produktiv läuft er unter Windows. Der Linux-Zweig dient Entwicklung und Tests.
+namespace gpuschlopf
+
+/// Griff oder Adresse des Betriebssystems, wo dessen Aufrufe einen Zeiger erwarten.
+@derive(Copy)
+@repr(transparent)
+pub struct Griff { priv roh: u64 }
+
+pub fn griff(roh: u64) -> Option<Griff> { if roh == 0 { .None } else { .Some(Griff { roh }) } }
+
+pub fn adresse(g: Option<Griff>) -> u64 { if g is .Some(x) { x.roh } else { 0 } }
+
+/// Eigener Prozess als Pseudogriff.
+priv const SELBST: u64 = std.u64.MAX
+
+/// Griffe sind sonst die unveränderten Zahlen des Systems, 0 heißt keiner.
+pub shareable extern service Sys {
+    @target(os: "windows") fn open_process(rechte: u32, erben: i32, pid: u32) -> u64 = "OpenProcess"
+    @target(os: "windows") fn process_times(h: u64, mut a: u64, mut b: u64, mut c: u64, mut d: u64) -> i32 = "GetProcessTimes"
+    @target(os: "windows") fn wait(h: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    @target(os: "windows") fn close_handle(h: u64) -> i32 = "CloseHandle"
+    @target(os: "windows") fn duplicate(von: Option<Griff>, h: u64, nach: Option<Griff>, mut neu: u64, rechte: u32, erben: i32, wahl: u32) -> i32 = "DuplicateHandle"
+    @target(os: "windows") fn create_job(sicher: Option<Griff>, @ptr name: [u16]) -> u64 = "CreateJobObjectW"
+    @target(os: "windows") fn open_job(rechte: u32, erben: i32, @ptr name: [u16]) -> u64 = "OpenJobObjectW"
+    @target(os: "windows") fn assign_job(job: u64, p: u64) -> i32 = "AssignProcessToJobObject"
+    @target(os: "windows") fn in_job(p: u64, job: u64, mut ja: i32) -> i32 = "IsProcessInJob"
+    @target(os: "windows") fn query_job(job: u64, klasse: i32, @ptr mut out: [u64], n: u32, zahl: Option<Griff>) -> i32 = "QueryInformationJobObject"
+    @target(os: "windows") fn snapshot(art: u32, pid: u32) -> u64 = "CreateToolhelp32Snapshot"
+    @target(os: "windows") fn process_first(h: u64, @ptr mut e: [u64]) -> i32 = "Process32FirstW"
+    @target(os: "windows") fn process_next(h: u64, @ptr mut e: [u64]) -> i32 = "Process32NextW"
+    @target(os: "windows") fn image_name(p: u64, art: u32, @ptr mut out: [u16], mut n: u32) -> i32 = "QueryFullProcessImageNameW"
+    @target(os: "windows") fn system_dir(@ptr mut out: [u16], n: u32) -> u32 = "GetSystemDirectoryW"
+    @target(os: "windows") fn last_error() -> u32 = "GetLastError"
+    @target(os: "windows") fn session_of(pid: u32, mut sid: u32) -> i32 = "ProcessIdToSessionId"
+    @target(os: "windows") fn session_info(server: u64, sid: u32, art: i32, mut p: u64, mut n: u32) -> i32 = "WTSQuerySessionInformationW"
+    @target(os: "windows") fn session_free(p: u64) = "WTSFreeMemory"
+    @target(os: "windows") fn holen(prozess: u64, von: u64, @ptr mut out: [u64], n: u64, zahl: Option<Griff>) -> i32 = "ReadProcessMemory"
+}
+
+/// Acht Bytes aus einem Puffer, den Windows angelegt hat.
+priv fn wort_bei(p: u64) -> u64 needs { Sys } {
+    if std.os.target() != .Windows { return 0 }
+    let x = [0u64; 1]
+    let _ = Sys.holen(SELBST, p, mut x, 8, .None)
+    x[0]
+}
+
+/// UTF-16 mit Nullende für Windows.
+pub fn breit(s: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for c in s.chars() {
+        let n: u32 = c
+        if n < 0x10000 {
+            out.push(n.to_u16())
+        } else {
+            out.push((0xD800 + ((n - 0x10000) >> 10)).to_u16())
+            out.push((0xDC00 + ((n - 0x10000) & 0x3FF)).to_u16())
+        }
+    }
+    out.push(0)
+    out
+}
+
+/// Startzeit eines Prozesses. PID und Startzeit gemeinsam sind eindeutig,
+/// eine PID allein vergibt das Betriebssystem neu.
+@derive(Copy)
+pub enum Prozess { Laeuft { seit: u64 }, Beendet, Unklar }
+
+pub fn prozess(pid: u64) -> Prozess needs { Sys, std.sys.Fs } {
+    if pid > std.u32.MAX.to_u64() { return .Beendet }
+    if std.os.target() == .Windows {
+        let h = Sys.open_process(0x101000, 0, pid.to_u32())
+        if h == 0 { return if Sys.last_error() == 87 { .Beendet } else { .Unklar } }
+        let r = prozess_griff(h)
+        let _ = Sys.close_handle(h)
+        return r
+    }
+    let text = std.sys.Fs.read("/proc/$pid/stat") catch {
+        std.sys.IoError { kind, .. } => return if kind is .NotFound { .Beendet } else { .Unklar }
+    }
+    // Der Programmname steht in Klammern und darf selbst Klammern enthalten.
+    let i = text.len()
+    while i > 0 && text[i - 1] != 41 { i = i - 1 }
+    if i == 0 || i + 2 >= text.len() { return .Unklar }
+    let art = text[i + 1]
+    if art == 90 || art == 88 { return .Beendet }
+    let feld: u64 = 0
+    let a = i + 1
+    let j = i + 1
+    while j < text.len() {
+        if text[j] == 32 {
+            if feld == 19 {
+                return if zahl(text[a..j]) is .Some(n) { .Laeuft { seit: n } } else { .Unklar }
+            }
+            feld = feld + 1
+            a = j + 1
+        }
+        j = j + 1
+    }
+    .Unklar
+}
+
+priv fn prozess_griff(h: u64) -> Prozess needs { Sys } {
+    if Sys.wait(h, 0) == 0 { return .Beendet }
+    let a: u64 = 0
+    let b: u64 = 0
+    let c: u64 = 0
+    let d: u64 = 0
+    if Sys.process_times(h, mut a, mut b, mut c, mut d) == 0 { return .Unklar }
+    .Laeuft { seit: a }
+}
+
+pub fn ist(p: Prozess, seit: u64) -> bool { if p is .Laeuft { seit: t } { t == seit } else { false } }
+
+/// Im Zweifel lebt er. Ohne Nachweis wird nichts freigegeben.
+pub fn lebt(pid: u64, seit: u64) -> bool needs { Sys, std.sys.Fs } {
+    match prozess(pid) {
+        .Laeuft { seit: t } => t == seit,
+        .Beendet => false,
+        .Unklar => true,
+    }
+}
+
+/// Ein Job je gemeldetem Modellserver. Er enthält auch alle später gestarteten
+/// Kinder. Der Dienst beendet nie einen fremden Prozess.
+@derive(Copy)
+pub struct Baum { pid: u64, seit: u64, job: u64 }
+
+priv fn job_name(pid: u64, seit: u64) -> Vec<u16> { breit("Local\\GPUSchlopf-$pid-$seit") }
+
+pub fn Baum.zu(b: Baum) needs { Sys } {
+    if std.os.target() == .Windows { let _ = Sys.close_handle(b.job) }
+}
+
+pub fn Baum.neu(pid: u64, seit: u64) -> Option<Baum> needs { Sys, std.sys.Fs } {
+    if std.os.target() == .Windows {
+        let server = Sys.open_process(0x101141, 0, pid.to_u32())
+        if server == 0 { return .None }
+        let job: u64 = 0
+        // Der Servergriff verhindert, dass die PID währenddessen neu vergeben wird.
+        if ist(prozess_griff(server), seit) { job = Sys.create_job(.None, job_name(pid, seit)) }
+        let ok = job != 0 && zuordnen(job, server, pid, seit)
+        let _ = Sys.close_handle(server)
+        if !ok {
+            if job != 0 { let _ = Sys.close_handle(job) }
+            return .None
+        }
+        return .Some(Baum { pid, seit, job })
+    }
+    .Some(Baum { pid, seit, job: 0 })
+}
+
+priv fn zuordnen(job: u64, server: u64, pid: u64, seit: u64) -> bool needs { Sys } {
+    if std.os.target() != .Windows { return false }
+    let .Some(drin) = enthaelt(job, server) else { return false }
+    if !drin { if Sys.assign_job(job, server) == 0 { return false } }
+    if !kinder_im_job(job, pid, seit) { return false }
+    // Der Modellserver hält nur ein Leserecht über einen Dienstneustart.
+    // Windows schließt diesen Griff beim Serverende.
+    let neu: u64 = 0
+    if Sys.duplicate(griff(SELBST), job, griff(server), mut neu, 4, 0, 0) == 0 { return false }
+    ist(prozess_griff(server), seit)
+}
+
+priv fn enthaelt(job: u64, p: u64) -> Option<bool> needs { Sys } {
+    if std.os.target() != .Windows { return .None }
+    let ja: i32 = 0
+    if Sys.in_job(p, job, mut ja) == 0 { return .None }
+    .Some(ja != 0)
+}
+
+/// Vor der Zuordnung gestartete Kinder erben den Job nicht rückwirkend. Kein
+/// Rechnen erlauben, falls ein lebendes Kind außerhalb liegt. Ein Prozess, der
+/// vor dem Server entstand, trägt nur eine neu vergebene Eltern-PID.
+priv fn kinder_im_job(job: u64, pid: u64, seit: u64) -> bool needs { Sys } {
+    if std.os.target() != .Windows { return false }
+    let h = Sys.snapshot(2, 0)
+    if h == std.u64.MAX { return false }
+    defer { let _ = Sys.close_handle(h) }
+    // PROCESSENTRY32W: 568 Bytes, eigene PID ab Byte 8, Eltern-PID ab Byte 32.
+    let e = [0u64; 71]
+    e[0] = 568
+    let weiter = Sys.process_first(h, mut e)
+    if weiter == 0 { return false }
+    while weiter != 0 {
+        if (e[4] & 0xFFFF_FFFF) == pid {
+            let p = Sys.open_process(0x101000, 0, (e[1] & 0xFFFF_FFFF).to_u32())
+            if p == 0 {
+                if Sys.last_error() != 87 { return false }
+            } else {
+                let jung = match prozess_griff(p) {
+                    .Laeuft { seit: t } => t >= seit,
+                    .Beendet => false,
+                    .Unklar => true,
+                }
+                let gut = !jung || (enthaelt(job, p) ?? false) || konsole(p)
+                let _ = Sys.close_handle(p)
+                if !gut { return false }
+            }
+        }
+        weiter = Sys.process_next(h, mut e)
+    }
+    Sys.last_error() == 18
+}
+
+/// Windows hängt jedem Konsolenprogramm mit eigener Konsole, auch bei
+/// CREATE_NO_WINDOW, ein conhost.exe an. Es belegt keinen Grafikspeicher.
+/// Nur das Original aus System32 zählt.
+priv fn konsole(p: u64) -> bool needs { Sys } {
+    if std.os.target() != .Windows { return false }
+    let bild = [0u16; 1024]
+    let n: u32 = 1024
+    if Sys.image_name(p, 0, mut bild, mut n) == 0 { return false }
+    let soll = [0u16; 512]
+    let m = Sys.system_dir(mut soll, 260).to_u64()
+    if m == 0 || m >= 260 { return false }
+    for w in breit("\\conhost.exe") {
+        soll[m] = w
+        m = m + 1
+    }
+    if n.to_u64() != m - 1 { return false }
+    for i in 0u64..m - 1 { if klein(bild[i]) != klein(soll[i]) { return false } }
+    true
+}
+
+priv fn klein(c: u16) -> u16 { if c >= 65 && c <= 90 { c + 32 } else { c } }
+
+/// Öffnet nach einem Dienstneustart den Job wieder. Ohne Griff gibt es keinen
+/// Beleg, dass er leer ist.
+pub fn Baum.wieder(pid: u64, seit: u64) -> Option<Baum> needs { Sys } {
+    if std.os.target() == .Windows {
+        let job = Sys.open_job(4, 0, job_name(pid, seit))
+        return if job == 0 { .None } else { .Some(Baum { pid, seit, job }) }
+    }
+    .Some(Baum { pid, seit, job: 0 })
+}
+
+pub fn Baum.leer(b: Baum) -> bool needs { Sys, std.sys.Fs } {
+    if std.os.target() == .Windows {
+        // JOBOBJECT_BASIC_ACCOUNTING_INFORMATION: lebende Prozesse ab Byte 40.
+        let x = [0u64; 6]
+        return Sys.query_job(b.job, 1, mut x, 48, .None) != 0 && (x[5] & 0xFFFF_FFFF) == 0
+    }
+    !lebt(b.pid, b.seit)
+}
+
+/// Eigener Griff auf denselben Job für den wartenden Faden.
+pub fn Baum.teilen(b: Baum) -> Option<Baum> needs { Sys } {
+    if std.os.target() == .Windows {
+        let neu: u64 = 0
+        if Sys.duplicate(griff(SELBST), b.job, griff(SELBST), mut neu, 0, 0, 2) == 0 { return .None }
+        return .Some(Baum { job: neu, ..b })
+    }
+    .Some(b)
+}
+
+/// Wartet auf das Ende aller Prozesse des Jobs, unter Windows ohne Abfragetakt.
+/// `false`, wenn Windows keinen Prozess zum Warten hergibt.
+pub fn Baum.warten(b: Baum) -> bool needs { Sys, std.sys.Fs, std.sys.Clock } {
+    if std.os.target() != .Windows {
+        while !b.leer() { std.sys.Clock.sleep(std.time.millis(20)) }
+        return true
+    }
+    // Ein Mitglied genügt. Nach dessen Ende können neue Enkel existieren. Beim
+    // Übergang kann die Liste schon leer sein, der Zähler aber noch nachlaufen.
+    let pause: i64 = 1
+    while !b.leer() {
+        let p = b.mitglied()
+        if p == 0 {
+            if pause > 512 { return false }
+            std.sys.Clock.sleep(std.time.millis(pause))
+            pause = pause * 2
+        } else {
+            pause = 1
+            let r = warte_ganz(p)
+            if !r { return false }
+        }
+    }
+    true
+}
+
+priv fn warte_ganz(p: u64) -> bool needs { Sys } {
+    if std.os.target() != .Windows { return false }
+    let r = Sys.wait(p, std.u32.MAX)
+    let _ = Sys.close_handle(p)
+    r == 0
+}
+
+/// Griff auf einen lebenden Prozess des Jobs, sonst 0.
+priv fn Baum.mitglied(b: Baum) -> u64 needs { Sys } {
+    if std.os.target() != .Windows { return 0 }
+    let n: u64 = 17
+    while n <= 65_536 {
+        // Zwei Zähler zu 32 Bit, danach je eine PID in 64 Bit.
+        let x: Vec<u64> = Vec.filled(n, 0u64)
+        if Sys.query_job(b.job, 3, mut x, (n * 8).to_u32(), .None) == 0 {
+            if Sys.last_error() != 234 { return 0 }
+            n = n * 2
+            continue
+        }
+        for i in 0u64..std.num.min(x[0] >> 32, n - 1) {
+            let p = Sys.open_process(0x101000, 0, x[1 + i].to_u32())
+            if p != 0 {
+                if (enthaelt(b.job, p) ?? false) && Sys.wait(p, 0) != 0 { return p }
+                let _ = Sys.close_handle(p)
+            }
+        }
+        return 0
+    }
+    0
+}
+
+/// Anmeldesitzung des Modellservers. Sie überlebt einen Dienstneustart, aber
+/// keinen Neustart des Rechners. Die Uhr und die Startart sind kein Nachweis.
+@derive(Copy, Eq, Show)
+pub enum Stand { Anmeldung { zeit: u64 }, Beendet, Unklar }
+
+pub fn sitzung(pid: u64) -> u64 needs { Sys } {
+    if std.os.target() != .Windows { return 0 }
+    let sid: u32 = 0
+    if Sys.session_of(pid.to_u32(), mut sid) == 0 || sid == std.u32.MAX { return 0 }
+    sid.to_u64()
+}
+
+pub fn stand(sid: u64) -> Stand needs { Sys, std.sys.Fs } {
+    if std.os.target() != .Windows { return .Unklar }
+    let p: u64 = 0
+    let n: u32 = 0
+    if Sys.session_info(0, sid.to_u32(), 24, mut p, mut n) == 0 {
+        return if Sys.last_error() == 7022 { .Beendet } else { .Unklar }
+    }
+    if p == 0 { return .Unklar }
+    let r: Stand = .Unklar
+    if n >= 216 {
+        // WTSINFOW: Sitzung ab Byte 4, Benutzername ab 130, Anmeldung ab 200.
+        let kopf = wort_bei(p)
+        let name = wort_bei(p + 128)
+        let zeit = wort_bei(p + 200)
+        if (kopf >> 32) == sid && zeit > 0 && zeit < 0x8000_0000_0000_0000 && ((name >> 16) & 0xFFFF) != 0 {
+            r = .Anmeldung { zeit }
+        }
+    }
+    Sys.session_free(p)
+    r
+}
+
+priv fn beleg_pfad(dir: str, id: u64, pid: u64, seit: u64) -> str { "$dir/sitzung-$id-$pid-$seit" }
+
+priv fn beleg(sid: u64, zeit: u64) -> str {
+    let a = 0xFFFF_FFFFu64 - sid
+    // Bitweise umgekehrt als vorzeichenbehaftete Zahl, wie die bisherigen Belege.
+    let b = zeit + 1
+    "$sid $zeit $a -$b"
+}
+
+pub fn sitzung_merken(dir: str, id: u64, pid: u64, seit: u64) needs { Sys, std.sys.Fs } {
+    let sid = sitzung(pid)
+    if sid == 0 { return }
+    if stand(sid) is .Anmeldung { zeit } {
+        // Der Prozess muss nach der Abfrage noch genau derselbe sein.
+        if ist(prozess(pid), seit) {
+            let _ = try std.sys.Fs.write(beleg_pfad(dir, id, pid, seit), std.bytes.of_str(beleg(sid, zeit)))
+        }
+    }
+}
+
+pub fn sitzung_entfernen(dir: str, id: u64, pid: u64, seit: u64) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.remove(beleg_pfad(dir, id, pid, seit))
+}
+
+/// Wurde der Rechner seit dem Beleg neu gestartet oder der Benutzer abgemeldet?
+pub fn sitzung_gewechselt(dir: str, id: u64, pid: u64, seit: u64) -> bool needs { Sys, std.sys.Fs } {
+    let text = std.sys.Fs.read(beleg_pfad(dir, id, pid, seit)) catch { _ => return false }
+    let .Some(b) = beleg_lesen(text) else { return false }
+    gewechselt(b.1, stand(b.0))
+}
+
+pub fn gewechselt(alt: u64, s: Stand) -> bool {
+    match s {
+        .Anmeldung { zeit } => zeit > 0 && zeit != alt,
+        .Beendet => true,
+        .Unklar => false,
+    }
+}
+
+pub fn beleg_lesen(text: [u8]) -> Option<(u64, u64)> {
+    let i: u64 = 0
+    while i < text.len() && text[i] != 32 { i = i + 1 }
+    if i >= text.len() { return .None }
+    let j = i + 1
+    while j < text.len() && text[j] != 32 { j = j + 1 }
+    let .Some(sid) = zahl(text[0..i]) else { return .None }
+    let .Some(zeit) = zahl(text[i + 1..j]) else { return .None }
+    if sid == 0 || sid >= 0xFFFF_FFFF || zeit == 0 || zeit >= 0x7FFF_FFFF_FFFF_FFFF { return .None }
+    let soll = beleg(sid, zeit)
+    if soll.len() != text.len() { return .None }
+    for k in 0u64..text.len() { if soll.byte(k) != text[k] { return .None } }
+    .Some((sid, zeit))
+}
+
+/// Hält ein lebender Client seine Sperrdatei? Fehlt sie, hält sie niemand.
+/// `None`, wenn das Betriebssystem keine klare Antwort gibt.
+pub fn gesperrt(dir: str, id: u64) -> Option<bool> needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open("$dir/client-$id", .WriteOnly) catch {
+        std.sys.IoError { kind, .. } => return if kind is .NotFound { .Some(false) } else { .None }
+    }
+    let r = try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)
+    std.sys.Fs.close_quiet(move fd)
+    match r {
+        .Ok(_) => .Some(false),
+        .Err(e) => if e.kind is .WouldBlock { .Some(true) } else { .None },
+    }
+}

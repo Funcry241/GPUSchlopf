@@ -1,12 +1,10 @@
-use super::*;
-use std::process::{Child, Command, Stdio};
+//! Protokoll 4 am Buch des Blood-Dienstes, mit echten Modellprozessen und vorgegebener Uhr.
+mod gemeinsam;
+use gemeinsam::*;
+use gpuschlopf::{Card, Frame};
+use std::{fs, io::Write, process::Child};
 
 const GROSS: u64 = 1;
-fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("platz-{name}-{}-{}", std::process::id(), now()));
-    fs::create_dir(&d).unwrap();
-    d
-}
 /// P40 ohne Bildschirm und eine kleine Karte mit Bildschirm.
 fn karten() -> [Card; 2] {
     let c = Card {
@@ -28,42 +26,13 @@ fn karten() -> [Card; 2] {
         c,
     ]
 }
-/// Wartet auf seine Eingabe, wie der Aufseher des Ollama-Servers.
-fn modellprozess() -> Child {
-    Command::new(if cfg!(windows) { "findstr" } else { "cat" })
-        .args(cfg!(windows).then_some("x"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap()
-}
-fn ende(mut k: Child) {
-    #[cfg(windows)]
-    let gruppe = prozess::start(k.id())
-        .ok()
-        .flatten()
-        .and_then(|t| baum::Baum::wieder(k.id(), t).ok());
-    k.kill().unwrap();
-    k.wait().unwrap();
-    #[cfg(windows)]
-    if let Some(job) = gruppe {
-        let start = std::time::Instant::now();
-        while !job.leer() {
-            assert!(
-                start.elapsed() < std::time::Duration::from_secs(5),
-                "Gruppe noch belegt"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-    }
-}
-fn ruf(b: &mut Ledger, id: u64, t: u64, r: &[u64]) -> Frame {
+fn ruf(b: &mut Buch, id: u64, t: u64, r: &[u64]) -> Frame {
     let mut f = [0; 8];
     f[..r.len()].copy_from_slice(r);
     b.handle(id, f, &karten(), t).unwrap()
 }
 /// Platz samt laufendem Modellprozess.
-fn bereit(b: &mut Ledger, id: u64) -> Child {
+fn bereit(b: &mut Buch, id: u64) -> Child {
     let k = modellprozess();
     assert_eq!(ruf(b, id, 0, &[10, 0, 20480, 7168])[0], 0);
     assert_eq!(ruf(b, id, 0, &[11, k.id() as u64])[0], 0);
@@ -72,8 +41,8 @@ fn bereit(b: &mut Ledger, id: u64) -> Child {
 
 #[test]
 fn groesse_und_karte() {
-    let d = dir("wahl");
-    let mut b = Ledger::open(&d).unwrap();
+    let d = ordner("wahl");
+    let mut b = Buch::open(&d).unwrap();
     let r = ruf(&mut b, 1, 0, &[10, 0, 20480, 7168]);
     assert_eq!(r[..6], [0, 1, 20480, 0, 0, 7]);
     // Neben 20480 MiB passt kein zweites Modell. Die Anzeigekarte behält ihre Reserve.
@@ -88,8 +57,8 @@ fn groesse_und_karte() {
 
 #[test]
 fn nur_tatsaechliche_zeit_zaehlt() {
-    let d = dir("zeit");
-    let mut b = Ledger::open(&d).unwrap();
+    let d = ordner("zeit");
+    let mut b = Buch::open(&d).unwrap();
     let k = bereit(&mut b, 1);
     // Sechs Pakete zu 20 s mit je 92 s Zeitgrenze passen in 180 s.
     for n in 0..6 {
@@ -109,9 +78,9 @@ fn nur_tatsaechliche_zeit_zaehlt() {
     let frei = t + 60_000 + r[1];
     // Dieselbe Rechnung nach einem Neustart aus dem Zeitbuch.
     drop(b);
-    let mut b = Ledger::open(&d).unwrap();
-    assert!(!b.budget.fits(GROSS, frei - 1, 10_000));
-    assert!(b.budget.fits(GROSS, frei, 10_000));
+    let mut b = Buch::open(&d).unwrap();
+    assert!(!b.fits(GROSS, frei - 1, 10_000));
+    assert!(b.fits(GROSS, frei, 10_000));
     ende(k);
     b.platz_abgleichen(frei).unwrap();
     assert_eq!(b.pending(1), 0);
@@ -120,8 +89,8 @@ fn nur_tatsaechliche_zeit_zaehlt() {
 
 #[test]
 fn absturz_haelt_speicher_und_zeit_bis_zum_prozessende() {
-    let d = dir("absturz");
-    let mut b = Ledger::open(&d).unwrap();
+    let d = ordner("absturz");
+    let mut b = Buch::open(&d).unwrap();
     let k = bereit(&mut b, 1);
     assert_eq!(ruf(&mut b, 1, 1000, &[12, GROSS, 60_000, 1])[0], 0);
     ruf(&mut b, 1, 2000, &[0]);
@@ -129,7 +98,7 @@ fn absturz_haelt_speicher_und_zeit_bis_zum_prozessende() {
     for neustart in [false, true] {
         if neustart {
             drop(b);
-            b = Ledger::open(&d).unwrap();
+            b = Buch::open(&d).unwrap();
         }
         b.reap().unwrap();
         assert_eq!(b.pending(1), 20480);
@@ -151,8 +120,8 @@ fn absturz_haelt_speicher_und_zeit_bis_zum_prozessende() {
 
 #[test]
 fn reihenfolge_und_rueckgabe() {
-    let d = dir("folge");
-    let mut b = Ledger::open(&d).unwrap();
+    let d = ordner("folge");
+    let mut b = Buch::open(&d).unwrap();
     assert_eq!(ruf(&mut b, 1, 0, &[10, 0, 7168])[0], 0);
     assert_eq!(ruf(&mut b, 1, 0, &[12, GROSS, 1000, 1])[0], 1);
     let k = modellprozess();
@@ -172,16 +141,22 @@ fn reihenfolge_und_rueckgabe() {
     ende(k);
     ruf(&mut b, 1, 41, &[14]);
     assert_eq!(b.pending(1), 0);
-    assert_eq!(platz::laden(&d).unwrap().len(), 0);
+    drop(b);
+    drop(Buch::open(&d).unwrap());
+    assert_eq!(fs::metadata(d.join("platzbuch")).unwrap().len(), 0);
     fs::remove_dir_all(d).unwrap();
 }
 
 #[test]
 fn eiliger_auftrag_geht_vor() {
-    let d = dir("eilig");
-    let mut b = Ledger::open(&d).unwrap();
+    let d = ordner("eilig");
+    let mut b = Buch::open(&d).unwrap();
     let k = bereit(&mut b, 1);
-    b.plan.submit(5, [2, 1, 9000, 42, 9000, 10, 1, 0], 1000);
+    let _eilig = acquire(&d, 5).unwrap();
+    assert_eq!(
+        ruf(&mut b, 5, 1000, &[2, 1, 9000, 42, 9000, 10, 1, 0])[0],
+        2
+    );
     assert_eq!(ruf(&mut b, 1, 1000, &[12, GROSS, 1000, 1])[0], 4);
     assert_eq!(ruf(&mut b, 2, 1000, &[10, 1, 1000])[0], 4);
     assert_eq!(ruf(&mut b, 1, 32_000, &[12, GROSS, 1000, 1])[0], 0);
@@ -191,49 +166,57 @@ fn eiliger_auftrag_geht_vor() {
 
 #[test]
 fn dienstausfall_schenkt_keine_zeit() {
-    let d = dir("ausfall");
-    let mut b = Ledger::open(&d).unwrap();
+    let d = ordner("ausfall");
+    let mut b = Buch::open(&d).unwrap();
     let k = bereit(&mut b, 1);
     assert_eq!(ruf(&mut b, 1, 1000, &[12, GROSS, 60_000, 1])[0], 0);
     // Seit 170 s rechnet das Modell, der Dienst war zwischendurch weg.
-    let mut p = b.plaetze[&1];
-    p.uhr -= 170_000;
-    b.platz_sichern(1, p).unwrap();
     drop(b);
-    let mut b = Ledger::open(&d).unwrap();
+    let pfad = d.join("platzbuch");
+    let mut buch = fs::read(&pfad).unwrap();
+    let uhr = buch.as_chunks_mut::<8>().0.last_mut().unwrap();
+    *uhr = (u64::from_le_bytes(*uhr) - 170_000).to_le_bytes();
+    fs::write(&pfad, buch).unwrap();
+    let mut b = Buch::open(&d).unwrap();
     assert!(b.tick() >= 171_000);
     ende(k);
     let t = b.tick() + 5000;
     b.platz_abgleichen(t).unwrap();
-    assert!((1..=5000).contains(&b.budget.rest(GROSS, t, 92_000)));
+    assert!((1..=5000).contains(&b.rest(GROSS, t, 92_000)));
     fs::remove_dir_all(d).unwrap();
 }
 #[test]
 fn unvollstaendige_letzte_buchung_und_kompaktierung() {
-    let d = dir("journal");
-    let mut b = Ledger::open(&d).unwrap();
+    let d = ordner("journal");
+    let mut b = Buch::open(&d).unwrap();
     let k = bereit(&mut b, 1);
     assert_eq!(ruf(&mut b, 1, 1, &[12, GROSS, 92000, 1])[0], 0);
-    b.platzbuch.write_all(&[0; 31]).unwrap();
     drop(b);
-    let mut b = Ledger::open(&d).unwrap();
-    assert_eq!(b.platzbuch.metadata().unwrap().len(), 64);
+    let laenge = || fs::metadata(d.join("platzbuch")).unwrap().len();
+    let mut datei = fs::File::options()
+        .append(true)
+        .open(d.join("platzbuch"))
+        .unwrap();
+    datei.write_all(&[0; 31]).unwrap();
+    drop(datei);
+    let mut b = Buch::open(&d).unwrap();
+    assert_eq!(laenge(), 64);
     assert!(b.rechnet(GROSS));
     assert_eq!(b.pending(1), 20480);
     ende(k);
     b.reap().unwrap();
     drop(b);
-    let b = Ledger::open(&d).unwrap();
+    let mut b = Buch::open(&d).unwrap();
     assert_eq!(b.pending(1), 0);
-    assert_eq!(b.platzbuch.metadata().unwrap().len(), 0);
+    assert_eq!(laenge(), 0);
     drop(b);
     fs::remove_dir_all(d).unwrap()
 }
 
 #[test]
 fn zwei_projekte_teilen_modellzeit_ueber_karten() {
-    let d = dir("wechsel");
-    let mut b = Ledger::open(&d).unwrap();
+    let d = ordner("wechsel");
+    let mut b = Buch::open(&d).unwrap();
     let a = bereit(&mut b, 1);
     let z = modellprozess();
     assert_eq!(ruf(&mut b, 2, 0, &[10, 2, 6000])[0], 0);
@@ -260,8 +243,8 @@ fn zwei_projekte_teilen_modellzeit_ueber_karten() {
 
 #[test]
 fn dauerlast_und_wechsel_nach_300_s() {
-    let d = dir("wechsel300");
-    let mut b = Ledger::open(&d).unwrap();
+    let d = ordner("wechsel300");
+    let mut b = Buch::open(&d).unwrap();
     let k = bereit(&mut b, 1);
     let mut cards = karten();
     cards[1].temp = Some(69);
@@ -292,16 +275,16 @@ fn dauerlast_und_wechsel_nach_300_s() {
     ruf(&mut b, 1, 320_001, &[14]);
     assert_eq!(ruf(&mut b, 3, 320_002, &[10, 1, 20480])[0], 0);
     drop(b);
-    let b = Ledger::open(&d).unwrap();
-    assert_eq!(b.budget.rest(GROSS, 320_003, 1000), 0);
+    let mut b = Buch::open(&d).unwrap();
+    assert_eq!(b.rest(GROSS, 320_003, 1000), 0);
     drop(b);
     fs::remove_dir_all(d).unwrap()
 }
 
 #[test]
 fn ein_server_nur_einmal() {
-    let d = dir("doppelt");
-    let mut b = Ledger::open(&d).unwrap();
+    let d = ordner("doppelt");
+    let mut b = Buch::open(&d).unwrap();
     let k = bereit(&mut b, 1);
     assert_eq!(ruf(&mut b, 2, 0, &[10, 2, 100])[0], 0);
     assert_eq!(ruf(&mut b, 2, 0, &[11, k.id().into()])[0], 1);
@@ -312,8 +295,8 @@ fn ein_server_nur_einmal() {
 
 #[test]
 fn warm_sofort_wieder_nutzbar_bis_zu_hitze_oder_platzbedarf() {
-    let d = dir("warm");
-    let mut b = Ledger::open(&d).unwrap();
+    let d = ordner("warm");
+    let mut b = Buch::open(&d).unwrap();
     let _guard = acquire(&d, 1).unwrap();
     let mut cards = karten();
     cards[1].temp = Some(68);
@@ -346,31 +329,25 @@ fn warm_sofort_wieder_nutzbar_bis_zu_hitze_oder_platzbedarf() {
     fs::remove_dir_all(d).unwrap()
 }
 
-#[path = "stunde.rs"]
-mod stunde;
-
 #[test]
 fn wartende_bleiben_in_reihenfolge_und_eilige_gehen_vor() {
-    let d = dir("folge14");
-    let mut b = Ledger::open(&d).unwrap();
+    let d = ordner("folge14");
+    let mut b = Buch::open(&d).unwrap();
     let a = bereit(&mut b, 1);
     let gross = [10, 1, 20480, 0, 0, 77, 2];
     let klein = [10, 1, 100, 0, 0, 77, 3];
     assert_eq!(ruf(&mut b, 2, 100, &gross)[0], 2);
     assert_eq!(ruf(&mut b, 3, 200, &klein)[0], 2);
     assert_eq!(ruf(&mut b, 4, 300, &gross)[0], 2);
-    assert_eq!(b.plan.first_place(1, 300), Some([77, 2]));
-    assert_eq!(b.plan.first_place(2, 300), None);
-    b.plan.submit(5, [2, 1, 9000, 42, 9000, 10, 1, 0], 400);
+    let _eilig = acquire(&d, 5).unwrap();
+    assert_eq!(ruf(&mut b, 5, 400, &[2, 1, 9000, 42, 9000, 10, 1, 0])[0], 2);
     assert_eq!(ruf(&mut b, 1, 500, &[12, 1, 20000, 1000])[0], 4);
-    b.plan.cancel(5);
+    ruf(&mut b, 5, 500, &[6]);
     ruf(&mut b, 1, 600, &[0]);
     ende(a);
     ruf(&mut b, 1, 601, &[14]);
     assert_eq!(ruf(&mut b, 3, 602, &klein)[0], 2);
     assert_eq!(ruf(&mut b, 2, 603, &gross)[0], 0);
-    assert_eq!(b.plan.first_place(1, 604), Some([77, 3]));
-    assert_eq!(b.plan.first_place(1, 66_000), None);
     drop(b);
     fs::remove_dir_all(d).unwrap()
 }
@@ -378,13 +355,13 @@ fn wartende_bleiben_in_reihenfolge_und_eilige_gehen_vor() {
 #[cfg(windows)]
 #[test]
 fn dienstende_allein_entsperrt_nicht() {
-    let d = dir("rechnerstart");
-    let mut b = Ledger::open(&d).unwrap();
+    let d = ordner("rechnerstart");
+    let mut b = Buch::open(&d).unwrap();
     let k = bereit(&mut b, 1);
     ruf(&mut b, 1, 1000, &[12, 1, 20000, 1000]);
     drop(b);
     ende(k);
-    let mut b = Ledger::open(&d).unwrap();
+    let mut b = Buch::open(&d).unwrap();
     b.reap().unwrap();
     assert_eq!(b.pending(1), 20480);
     drop(b);
@@ -393,29 +370,160 @@ fn dienstende_allein_entsperrt_nicht() {
     fs::remove_dir_all(d).unwrap()
 }
 
+/// Der Beleg nennt eine Sitzung, die es laut Windows nicht mehr gibt.
+#[cfg(windows)]
 #[test]
 fn nur_belegter_sitzungswechsel_raeumt_verwaisten_platz() {
-    let d = dir("abmeldung");
-    let mut b = Ledger::open(&d).unwrap();
-    let k = bereit(&mut b, 1);
-    let id = k.id();
-    let start = b.plaetze[&1].start;
+    let d = ordner("abmeldung");
+    let mut b = Buch::open(&d).unwrap();
+    let k = modellprozess();
+    assert_eq!(ruf(&mut b, 1, 0, &[10, 0, 20480, 7168])[0], 0);
+    let r = ruf(&mut b, 1, 0, &[11, k.id().into()]);
+    assert_eq!(r[0], 0);
+    let beleg = d.join(format!("sitzung-1-{}-{}", k.id(), r[1]));
     ruf(&mut b, 1, 1, &[12, 1, 20000, 1000]);
-    b.alte_sitzungen(|_, _, _, _| panic!("Job vorhanden"))
-        .unwrap();
-    b.baeume.clear();
-    b.alte_sitzungen(|_, _, _, _| panic!("Server lebt"))
-        .unwrap();
-    ende(k);
-    b.alte_sitzungen(|_, _, _, _| false).unwrap();
-    assert_eq!(b.pending(1), 20480);
-    b.alte_sitzungen(|dir, n, pid, seit| dir == d && n == 1 && pid == id && seit == start)
-        .unwrap();
-    assert_eq!(b.pending(1), 0);
     drop(b);
-    let b = Ledger::open(&d).unwrap();
-    assert!(!b.rechnet(1));
+    let (sid, zeit) = (0x7fff_fff0u32, 700i64);
+    let text = format!("{sid} {zeit} {} {}", !sid, !zeit);
+    fs::write(&beleg, &text).unwrap();
+    let mut b = Buch::open(&d).unwrap();
+    assert_eq!(b.pending(1), 20480, "Server lebt");
+    drop(b);
+    ende(k);
+    fs::write(&beleg, &text[..text.len() - 1]).unwrap();
+    let mut b = Buch::open(&d).unwrap();
+    assert_eq!(b.pending(1), 20480, "Beleg beschädigt");
+    drop(b);
+    fs::write(&beleg, &text).unwrap();
+    let mut b = Buch::open(&d).unwrap();
     assert_eq!(b.pending(1), 0);
+    assert!(!b.rechnet(1));
     drop(b);
     fs::remove_dir_all(d).unwrap()
+}
+
+/// Eine Stunde mit zwei konkurrierenden Projekten. Die Modellprozesse sind echt,
+/// Uhr, 20 s Ladezeit und GPU-Arbeit werden in Sekunden simuliert.
+fn stunde(takt: u64) -> ([u64; 2], u64) {
+    let d = ordner(&format!("stunde-{takt}"));
+    let mut b = Buch::open(&d).unwrap();
+    let mut cards = karten();
+    cards[1].temp = Some(60);
+    let mut rechenzeit = [0; 2];
+    let mut laden = 0;
+    let mut fertig = [0; 2];
+    let mut erstes = None;
+    let mut besitz: Option<(u64, Child, u64, bool)> = None;
+    let mut naechste = [0, 300];
+    for s in 0..3600 {
+        let t = s * 1000;
+        if let Some((id, k, bis, lief)) = besitz.take() {
+            if bis == s {
+                if lief {
+                    fertig[(id - 1) as usize] += 1;
+                    if id == 2 {
+                        erstes.get_or_insert(s);
+                    }
+                    assert_eq!(ruf(&mut b, id, t, &[13])[1], 20_000);
+                }
+                let r = b
+                    .handle(id, [12, id, 20_000, 20_000, 0, 0, 0, 0], &cards, t)
+                    .unwrap();
+                if r[0] == 0 {
+                    assert_eq!(r[1], 20_000);
+                    besitz = Some((id, k, s + 20, true));
+                } else {
+                    assert!(matches!(r[0], 3 | 4));
+                    ruf(&mut b, id, t, &[0]);
+                    let mut k = k;
+                    k.kill().unwrap();
+                    k.wait().unwrap();
+                    let start = std::time::Instant::now();
+                    while b.pending(1) != 0 {
+                        ruf(&mut b, id, t, &[14]);
+                        if b.pending(1) != 0 {
+                            assert!(
+                                start.elapsed() < std::time::Duration::from_secs(5),
+                                "Gruppe noch belegt"
+                            );
+                            std::thread::sleep(std::time::Duration::from_millis(1));
+                        }
+                    }
+                    naechste[(id - 1) as usize] =
+                        s + if r[0] == 3 { r[1].div_ceil(1000) } else { 0 };
+                }
+            } else {
+                besitz = Some((id, k, bis, lief));
+            }
+        }
+        // A fragt auch unmittelbar nach der Verdrängung zuerst.
+        for (i, versuch) in naechste.iter_mut().enumerate() {
+            let id = i as u64 + 1;
+            if *versuch > s || besitz.as_ref().is_some_and(|p| p.0 == id) {
+                continue;
+            }
+            let r = b
+                .handle(
+                    id,
+                    [
+                        10,
+                        1,
+                        20480,
+                        0,
+                        0,
+                        id,
+                        id,
+                        if id == 2 && takt >= 60 {
+                            takt * 1000
+                        } else {
+                            0
+                        },
+                    ],
+                    &cards,
+                    t,
+                )
+                .unwrap();
+            if r[0] == 0 {
+                assert!(besitz.is_none());
+                let k = modellprozess();
+                assert_eq!(ruf(&mut b, id, t, &[11, k.id().into()])[0], 0);
+                besitz = Some((id, k, s + 20, false));
+            } else {
+                assert_eq!(r[0], 2);
+                ruf(&mut b, id, t, &[0]);
+                *versuch = s + if i == 0 { 1 } else { takt };
+            }
+        }
+        if let Some((id, _, _, aktiv)) = &besitz {
+            if *aktiv {
+                rechenzeit[(*id - 1) as usize] += 1;
+            } else {
+                laden += 1;
+            }
+        }
+    }
+    if let Some((_, k, _, _)) = besitz {
+        ende(k);
+    }
+    drop(b);
+    fs::remove_dir_all(d).unwrap();
+    println!(
+        "Takt {takt} s, A {} s, B {} s, Laden {laden} s, Leerlauf {} s",
+        rechenzeit[0],
+        rechenzeit[1],
+        3600 - rechenzeit.iter().sum::<u64>() - laden
+    );
+    println!("Takt {takt} s, abgeschlossene Pakete {fertig:?}, erstes B {erstes:?}");
+    assert!(erstes.is_some_and(|s| s <= 650));
+    (rechenzeit, laden)
+}
+
+#[test]
+fn stundenvergleich() {
+    for takt in [1, 25, 60, 300] {
+        let (zeit, laden) = stunde(takt);
+        assert!(zeit[0] + zeit[1] + laden <= 3600);
+        assert!(zeit[0] >= 600 && zeit[1] >= 600);
+        assert!(laden < 2000);
+    }
 }

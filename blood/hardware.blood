@@ -1,0 +1,161 @@
+/// Beschreibung des Rechners für die Anzeige. Rein informativ.
+namespace gpuschlopf
+
+pub extern service Technik {
+    @target(os: "windows") fn topologie(art: i32, @ptr mut puffer: [u64], mut n: u32) -> i32 = "GetLogicalProcessorInformationEx"
+    @target(os: "windows") fn merkmal(n: u32) -> i32 = "IsProcessorFeaturePresent"
+    @target(os: "windows") fn speicher(@ptr mut m: [u64]) -> i32 = "GlobalMemoryStatusEx"
+    @target(os: "windows") fn registrierung(schluessel: u64, @ptr pfad: [u16], @ptr wert: [u16], art: u32, typ: Option<Griff>, @ptr mut out: [u16], mut n: u32) -> i32 = "RegGetValueW"
+    @target(os: "windows") fn dxgi(@ptr iid: [u64], mut out: u64) -> i32 = "CreateDXGIFactory1"
+}
+
+/// COM-Aufrufe über die Sprungtabelle des Objekts.
+pub extern service Com {
+    @indirect fn holen(fp: u64, o: u64, i: u32, mut neu: u64) -> i32
+    @indirect fn beschreiben(fp: u64, o: u64, @ptr mut d: [u64]) -> i32
+    @indirect fn fragen(fp: u64, o: u64, @ptr iid: [u64], mut neu: u64) -> i32
+    @indirect fn budget(fp: u64, o: u64, knoten: u32, gruppe: i32, @ptr mut d: [u64]) -> i32
+    @indirect fn frei(fp: u64, o: u64) -> u32
+}
+
+priv fn methode(o: u64, i: u64) -> u64 needs { Sys } { wort_bei(wort_bei(o) + 8 * i) }
+
+/// Kleinster Teil eines Puffers aus ganzen Worten, kleinstes Byte zuerst.
+priv fn teil(d: [u64], at: u64, n: u64) -> u64 {
+    let r: u64 = 0
+    for i in 0u64..n { r = r | (((d[(at + i) / 8] >> (8 * ((at + i) % 8))) & 0xFF) << (8 * i)) }
+    r
+}
+
+/// SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Windows x64. Jede Länge einzeln prüfen.
+pub fn topologie(d: [u64], bytes: u64) -> Option<str> {
+    if bytes > d.len() * 8 { return .None }
+    let kerne: u64 = 0
+    let faeden: u64 = 0
+    let caches = [0u64; 3]
+    let knoten = ""
+    let at: u64 = 0
+    while at < bytes {
+        if bytes - at < 8 { return .None }
+        let art = teil(d, at, 4)
+        let n = teil(d, at + 4, 4)
+        if n < 8 || n > bytes - at { return .None }
+        if art == 0 || art == 1 || art == 6 {
+            if n < 32 { return .None }
+            let gruppen = std.num.max(teil(d, at + 30, 2), 1)
+            if n < 32 + 16 * gruppen { return .None }
+            let zahl: u64 = 0
+            for g in 0u64..gruppen { zahl = zahl + std.u64.popcount(teil(d, at + 32 + 16 * g, 8)) }
+            if art == 0 {
+                kerne = kerne + 1
+                faeden = faeden + zahl
+            } else {
+                knoten.push(" ${teil(d, at + 8, 4)} → $zahl")
+            }
+        } else if art == 2 {
+            if n < 16 { return .None }
+            let stufe = teil(d, at + 8, 1)
+            if stufe >= 1 && stufe <= 3 { caches[stufe - 1] = caches[stufe - 1] + teil(d, at + 12, 4) }
+        }
+        at = at + n
+    }
+    if kerne == 0 { return .None }
+    let s = "Kerne: $kerne physisch · $faeden logisch\nCache gesamt (Daten und Code):"
+    for i in 0u64..3 {
+        s.push(" L${i + 1} ")
+        if caches[i] == 0 { s.push("–") } else { s.push("${caches[i] / 1024} KiB") }
+    }
+    s.push("\nNUMA (Knoten → logische CPUs):")
+    if knoten.len() == 0 { s.push(" –") } else { s.push(knoten) }
+    .Some(s)
+}
+
+/// UTF-16 bis zum Nullwort, andere Zeichen als ASCII werden zu einem Fragezeichen.
+priv fn schmal(w: [u16]) -> str {
+    let s = ""
+    for x in w {
+        if x == 0 { break }
+        if x < 128 { s.push_byte(x.to_u8()) } else { s.push("?") }
+    }
+    std.text.trim(s)
+}
+
+priv fn cpu_wert(name: str) -> str needs { Technik } {
+    if std.os.target() != .Windows { return "–" }
+    let out = [0u16; 128]
+    let n: u32 = 256
+    // HKEY_LOCAL_MACHINE, nur Zeichenketten.
+    let r = Technik.registrierung(0xFFFF_FFFF_8000_0002, breit("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0"), breit(name), 2, .None, mut out, mut n)
+    if r == 0 { schmal(out) } else { "–" }
+}
+
+priv fn windows_text() -> str needs { Technik, Com, Sys } {
+    if std.os.target() != .Windows { return "" }
+    let s = "CPU: ${cpu_wert("VendorIdentifier")} · ${cpu_wert("ProcessorNameString")}\nNutzbare CPU-Erweiterungen:"
+    for m in [(10u32, " sse2"), (13u32, " sse3"), (36u32, " ssse3"), (37u32, " sse4.1"), (38u32, " sse4.2"), (39u32, " avx"), (40u32, " avx2"), (41u32, " avx512f")] {
+        if Technik.merkmal(m.0) != 0 { s.push(m.1) }
+    }
+    let d: Vec<u64> = Vec.filled(8192, 0u64)
+    let n: u32 = 65_536
+    let gut = Technik.topologie(0xFFFF, mut d, mut n) != 0
+    let t: Option<str> = if gut { topologie(d, n.to_u64()) } else { .None }
+    s.push("\n${t ?? "Kerne, Cache und NUMA nicht verfügbar"}\n")
+    let m: [u64; 8] = [64, 0, 0, 0, 0, 0, 0, 0]
+    if Technik.speicher(mut m) != 0 {
+        s.push("RAM beim Start: ${m[1] >> 20} MiB gesamt · ${m[2] >> 20} MiB verfügbar\n")
+    } else {
+        s.push("RAM –\n")
+    }
+    s.push(adapter())
+    s
+}
+
+/// Grafikadapter aus Sicht von Windows.
+priv fn adapter() -> str needs { Technik, Com, Sys } {
+    if std.os.target() != .Windows { return "" }
+    let fabrik: u64 = 0
+    if Technik.dxgi([0x4dbaf26f770aae78u64, 0x87b3d1833c2529a8u64], mut fabrik) != 0 || fabrik == 0 {
+        return "DXGI-Abfrage fehlgeschlagen\n"
+    }
+    let s = ""
+    for i in 0u32..64 {
+        let a: u64 = 0
+        if Com.holen(methode(fabrik, 12), fabrik, i, mut a) != 0 || a == 0 { break }
+        // DXGI_ADAPTER_DESC1: 128 Zeichen Name, Speicher ab Byte 272, Merkmale ab 304.
+        let d = [0u64; 39]
+        if Com.beschreiben(methode(a, 10), a, mut d) == 0 && (d[38] & 2) == 0 {
+            let name: Vec<u16> = []
+            for k in 0u64..128 { name.push(teil(d, k * 2, 2).to_u16()) }
+            let grenze = "–"
+            let a3: u64 = 0
+            if Com.fragen(methode(a, 0), a, [0x43101392645967A4u64, 0xFD933ECE538098A7u64], mut a3) == 0 && a3 != 0 {
+                let b = [0u64; 4]
+                if Com.budget(methode(a3, 14), a3, 0, 0, mut b) == 0 { grenze = "${b[0] >> 20} MiB" }
+                let _ = Com.frei(methode(a3, 2), a3)
+            }
+            s.push("${schmal(name)} (${d[34] >> 20} MiB dediziert, eigenes Startbudget $grenze)\n")
+        }
+        let _ = Com.frei(methode(a, 2), a)
+    }
+    let _ = Com.frei(methode(fabrik, 2), fabrik)
+    if s.len() == 0 { "DXGI: keine Hardwareadapter gemeldet.\n" } else { "Windows-Grafikadapter (DXGI):\n$s" }
+}
+
+priv fn feld(text: str, name: str) -> str {
+    for z in text.lines() {
+        if z.starts_with(name) {
+            for i in 0u64..z.len() { if z.byte(i) == 58 { return std.text.trim(z[i + 1..z.len()]) } }
+        }
+    }
+    "–"
+}
+
+pub fn rechner() -> str needs { Technik, Com, Sys, std.sys.Fs } {
+    if std.os.target() == .Windows { return windows_text() }
+    let info = std.sys.Fs.read_text("/proc/cpuinfo") catch { _ => "" }
+    let faeden: u64 = 0
+    for z in info.lines() { if z.starts_with("processor") { faeden = faeden + 1 } }
+    let ram = std.sys.Fs.read_text("/proc/meminfo") catch { _ => "" }
+    let numa = std.sys.Fs.read_text("/sys/devices/system/node/online") catch { _ => "–" }
+    "CPU: ${feld(info, "vendor_id")} · ${feld(info, "model name")}\nLogische CPUs: $faeden\nMemTotal: ${feld(ram, "MemTotal")}\nMemAvailable: ${feld(ram, "MemAvailable")}\nNUMA: ${std.text.trim(numa)}\n"
+}

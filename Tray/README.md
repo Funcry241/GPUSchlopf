@@ -14,13 +14,14 @@ Unter Linux mit Python 3, GCC, MinGW-w64 und Rust Stable im Stammverzeichnis des
 
 ```sh
 rustup target add x86_64-pc-windows-gnu
-cargo fetch --locked
+git worktree add ../gpuschlopf-r21 9cf7da2
+(cd ../gpuschlopf-r21 && cargo fetch --locked)
 cd Tray
 python3 check_pref.py
-python3 build.py .. test
-python3 build.py ..
+python3 build.py ../../gpuschlopf-r21 test
+python3 build.py ../../gpuschlopf-r21
 ```
 
 Der letzte Befehl erzeugt `Tray/GPUSchlopf-Tray.exe`. Falls die Distribution den Präprozessor mit Suffix installiert, vor dem Build `export WINDCPP=x86_64-w64-mingw32-cpp-posix` setzen.
 
-Das Skript prüft die r21-Quellen gegen `r21.sha256`. Es ergänzt Meldepunkte und die Abschaltsperre ausschließlich in einer Arbeitskopie unter `Tray/build`. Der reguläre Cargo-Build im Stammverzeichnis bleibt der Konsolen-Build. Die Autostartprüfung verwendet eine simulierte Registrierung. Für die Abnahme auf Windows die erste Anmeldung, das Abschalten und eine weitere Anmeldung mit ausgeschaltetem Autostart prüfen.
+Das Skript prüft die r21-Quellen gegen `r21.sha256`. Es ergänzt Meldepunkte und die Abschaltsperre ausschließlich in einer Arbeitskopie unter `Tray/build`. Diese Quellen liegen seit dem Wechsel des Dienstes zu Blood nicht mehr im Stammverzeichnis. Der Bau verwendet deshalb einen Checkout von 9cf7da2. Die Konsolenversion entsteht mit `tools.cmd` aus `blood/`. Die Autostartprüfung verwendet eine simulierte Registrierung. Für die Abnahme auf Windows die erste Anmeldung, das Abschalten und eine weitere Anmeldung mit ausgeschaltetem Autostart prüfen.

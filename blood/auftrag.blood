@@ -1,0 +1,358 @@
+/// TENTAKEL 1.1: eine Zusage pro Client und Auftrag. Eine verlorene Antwort
+/// erlaubt keinen zweiten Start.
+namespace gpuschlopf
+
+priv const TAG: u64 = 0x54454e5400010000
+
+@derive(Copy, Eq)
+priv enum Phase { Rejected, Waiting, Granted, Running, Between, Done, Result, Cancelled, Unknown, Busy }
+
+fn Phase.nummer(p: Phase) -> u64 {
+    match p {
+        .Rejected => 1, .Waiting => 2, .Granted => 3, .Running => 4, .Between => 5
+        .Done => 6, .Result => 7, .Cancelled => 8, .Unknown => 9, .Busy => 10
+    }
+}
+
+priv fn phase_aus(n: u64) -> Option<Phase> {
+    match n {
+        1 => .Some(.Rejected), 2 => .Some(.Waiting), 3 => .Some(.Granted), 4 => .Some(.Running)
+        5 => .Some(.Between), 6 => .Some(.Done), 7 => .Some(.Result), 8 => .Some(.Cancelled)
+        9 => .Some(.Unknown), 10 => .Some(.Busy), _ => .None
+    }
+}
+
+fn Phase.active(p: Phase) -> bool { p is .Waiting | .Granted | .Running | .Between }
+
+@derive(Copy)
+priv struct Auftrag { owner: u64, model: u64, phase: Phase, step: u64 }
+
+/// Darf `e` im Auftragsbuch auf `alt` folgen?
+priv fn folgt(e: Auftrag, alt: Option<Auftrag>) -> bool {
+    let .Some(o) = alt else {
+        return e.step == 0 && match e.phase {
+            .Rejected | .Busy => e.owner == 0,
+            .Waiting => e.owner != 0 && e.model != 0,
+            _ => false,
+        }
+    }
+    if o.owner != e.owner || o.model != e.model { return false }
+    if e.phase == .Granted {
+        return (o.phase is .Waiting | .Granted | .Between) && o.step != std.u64.MAX && o.step + 1 == e.step
+    }
+    if e.step != o.step { return false }
+    match o.phase {
+        .Waiting => e.phase == .Cancelled,
+        .Granted => e.phase is .Running | .Unknown | .Done | .Result | .Cancelled,
+        .Running => e.phase is .Between | .Unknown | .Done | .Result | .Cancelled,
+        .Between => e.phase is .Unknown | .Done | .Result | .Cancelled,
+        .Unknown => e.phase is .Done | .Result | .Cancelled,
+        _ => false,
+    }
+}
+
+@derive(Copy, Eq, Hash)
+pub struct Schluessel { c: u64, j: u64 }
+
+pub linear struct Auftraege {
+    priv log: std.os.Fd
+    priv len: u64
+    priv stand: std.os.Fd
+    priv entries: Map<Schluessel, Auftrag>
+    /// Offener Auftrag je Leitung.
+    priv active: Map<u64, Schluessel>
+}
+
+pub fn Auftraege.zu(move a: Auftraege) needs { std.sys.Fs } {
+    let Auftraege { log, stand, .. } = move a
+    std.sys.Fs.close_quiet(move log)
+    std.sys.Fs.close_quiet(move stand)
+}
+
+priv fn damaged() -> Halt { Halt { text: "TENTAKEL-Auftragsbuch beschädigt oder inkompatibel" } }
+
+/// FNV-1a über die ersten 56 Bytes einer Zeile.
+@overflow(wrap)
+priv fn pruefsumme(b: [u8]) -> u64 {
+    let v: u64 = 0xcbf29ce484222325
+    for i in 0u64..56 { v = (v ^ b[i].to_u64()) * 0x100000001b3 }
+    v
+}
+
+pub fn Auftraege.open(dir: str) -> Auftraege needs { std.sys.Fs } fails { Halt } {
+    let pfad = "$dir/tentakel-v1.log"
+    let marke = "$dir/tentakel-v1.stand"
+    let da = d_da(pfad)?
+    if da != d_da(marke)? { fail damaged() }
+    if !da { std.sys.Fs.close_quiet(d_offen(pfad, .CreateNew)?) }
+    let log = d_offen(pfad, .Append)?
+    errdefer std.sys.Fs.close_quiet(move log)
+    let stand = d_offen(marke, if da { .ReadWrite } else { .ReadWriteCreateNew })?
+    errdefer std.sys.Fs.close_quiet(move stand)
+    let known: u64 = 0
+    if da {
+        let m = d_lesen(marke)?
+        if m.len() != 8 { fail damaged() }
+        known = wort(m, 0)
+    }
+    let bytes = d_lesen(pfad)?
+    let len = bytes.len()
+    if known > len || known % 64 != 0 || len % 64 != 0 { fail damaged() }
+    let entries = auftraege_lesen(bytes)?
+    if d_laenge(log)? != len { fail damaged() }
+    Auftraege { log, len: if da && known == len { len } else { std.u64.MAX }, stand, entries, active: Map.new() }
+}
+
+/// Zweiter Teil des Starts, erst nach vollständiger Prüfung.
+fn Auftraege.anlauf(mut a: Auftraege) needs { std.sys.Fs } fails { Halt } {
+    if a.len == std.u64.MAX {
+        // Einen unbestätigten Überhang erst sichern, dann bestätigen.
+        d_sichern(a.log, true)?
+        let len = d_laenge(a.log)?
+        a.confirm(len)?
+    }
+    // Nach Dienstabbruch keine lebende Leitung unterstellen.
+    for k in a.entries.keys() { a.lost(k)? }
+}
+
+priv fn auftraege_lesen(bytes: [u8]) -> Map<Schluessel, Auftrag> fails { Halt } {
+    let entries: Map<Schluessel, Auftrag> = Map.new()
+    // Schritte desselben Auftrags stehen meist nebeneinander. Der letzte
+    // Eintrag bleibt deshalb ohne neue Suche greifbar.
+    let letzter: Option<(Schluessel, Auftrag)> = .None
+    for i in 0u64..bytes.len() / 64 {
+        let row = bytes[i * 64..i * 64 + 64]
+        let f = zeile(row, 0)
+        if f[0] != TAG || f[1] == 0 || f[2] == 0 || f[7] != pruefsumme(row) { fail damaged() }
+        let .Some(phase) = phase_aus(f[5]) else { fail damaged() }
+        let k = Schluessel { c: f[1], j: f[2] }
+        let e = Auftrag { owner: f[3], model: f[4], phase, step: f[6] }
+        let alt: Option<Auftrag> = .None
+        let gleich = false
+        if letzter is .Some(l) {
+            if l.0 == k {
+                gleich = true
+                alt = .Some(l.1)
+            } else {
+                entries.insert(l.0, l.1)
+            }
+        }
+        if !gleich { if entries.get_view(k) is .Some(x) { alt = .Some(x.to_owned()) } }
+        if !folgt(e, alt) { fail damaged() }
+        letzter = .Some((k, e))
+    }
+    if letzter is .Some(l) { entries.insert(l.0, l.1) }
+    entries
+}
+
+fn Auftraege.confirm(mut a: Auftraege, len: u64) needs { std.sys.Fs } fails { Halt } {
+    let b: Vec<u8> = []
+    b.push_u64_le(len)
+    let n = std.sys.Fs.write_at(a.stand, 0, b) catch { e => fail Halt { text: "$e" } }
+    if n != 8 { fail damaged() }
+    d_sichern(a.stand, true)?
+    a.len = len
+}
+
+fn Auftraege.von(a: Auftraege, k: Schluessel) -> Option<Auftrag> {
+    if a.entries.get_view(k) is .Some(e) { return .Some(e.to_owned()) }
+    .None
+}
+
+fn Auftraege.offen(a: Auftraege, id: u64) -> Option<Schluessel> {
+    if a.active.get_view(id) is .Some(k) { return .Some(k.to_owned()) }
+    .None
+}
+
+fn Auftraege.put(mut a: Auftraege, k: Schluessel, e: Auftrag) needs { std.sys.Fs } fails { Halt } {
+    let b: Vec<u8> = []
+    anhaengen(mut b, [TAG, k.c, k.j, e.owner, e.model, e.phase.nummer(), e.step, 0])
+    let s = pruefsumme(b)
+    b.put_u64_le(56, s)
+    d_schreiben(a.log, b)?
+    d_sichern(a.log, true)?
+    let next = a.len + 64
+    // Fremdes Kürzen oder Schreiben darf keine Bestätigung bekommen.
+    if d_laenge(a.log)? != next { fail damaged() }
+    a.confirm(next)?
+    a.entries.insert(k, e)
+    if e.phase.active() {
+        a.active.insert(e.owner, k)
+    } else if a.offen(e.owner) is .Some(x) {
+        if x == k { let _ = a.active.remove(e.owner) }
+    }
+}
+
+/// Ohne erteiltes erstes Fenster durfte keinerlei Rechnung beginnen.
+fn Auftraege.lost(mut a: Auftraege, k: Schluessel) needs { std.sys.Fs } fails { Halt } {
+    let .Some(e) = a.von(k) else { return }
+    if !e.phase.active() { return }
+    a.put(k, Auftrag { phase: if e.phase == .Waiting { .Cancelled } else { .Unknown }, ..e })?
+}
+
+fn Buch.auftrag_getrennt(mut b: Buch, id: u64) needs { std.sys.Fs } fails { Halt } {
+    if b.orders.offen(id) is .Some(k) { b.orders.lost(k)? }
+}
+
+/// Alle Messwerte müssen zur gleichen eindeutig identifizierten Karte gehören.
+/// Unbekannte Temperatur, fehlender Speicherwert und mehrdeutige Zuordnung sperren.
+priv fn brauchbar(c: Card, cards: [Card]) -> bool {
+    if c.bus == 0 || (c.hoch | c.tief) == 0 || c.total == 0 || c.free > c.total || c.temp is .None { return false }
+    let bus: u64 = 0
+    let id: u64 = 0
+    for x in cards {
+        if x.bus == c.bus { bus = bus + 1 }
+        if x.hoch == c.hoch && x.tief == c.tief { id = id + 1 }
+    }
+    bus == 1 && id == 1
+}
+
+fn Buch.karte_bereit(b: Buch, id: u64, cards: [Card]) -> bool {
+    let .Some(p) = b.platz_von(id) else { return false }
+    for c in cards {
+        if c.bus == p.bus && c.hoch == p.hoch && c.tief == p.tief && brauchbar(c, cards) && kuehl(c) { return true }
+    }
+    false
+}
+
+fn Buch.status(b: Buch, k: Schluessel, cards: [Card]) -> [u64; 8] needs { std.sys.Fs, Sys } {
+    let health: u64 = 4
+    let reason: u64 = 3
+    for c in cards {
+        if brauchbar(c, cards) {
+            if kuehl(c) && c.free.saturating_sub(b.pending(c.bus)) > reserve(c) {
+                health = 1
+                reason = 1
+            } else if health == 4 {
+                health = 3
+                reason = 2
+            }
+        }
+    }
+    if k.j == 0 { return [0, health, reason, 5000, 0, 2, 2, 0] }
+    let .Some(e) = b.orders.von(k) else { return [0, 4, 6, 5000, 6, 2, 2, 0] }
+    if e.phase.active() && !b.karte_bereit(e.owner, cards) {
+        health = 4
+        reason = 3
+    }
+    let free: u64 = if e.owner == 0 || !b.plaetze.contains(e.owner) { 1 } else { 0 }
+    let result: u64 = match e.phase { .Result => 1, .Unknown => 2, _ => 0 }
+    let phase: u64 = 0
+    let h: u64 = 0
+    let r: u64 = 0
+    match e.phase {
+        .Rejected => { phase = 1 }
+        .Busy => {
+            phase = 1
+            h = 3
+            r = 2
+        }
+        .Waiting | .Granted | .Between => {
+            phase = 2
+            h = 3
+            r = 4
+        }
+        .Running | .Unknown => {
+            if e.phase == .Running && b.am_leben(e.owner) {
+                phase = 3
+                h = 2
+                r = 5
+            } else {
+                return [0, 4, 6, 5000, 6, free, 2, e.step]
+            }
+        }
+        .Done | .Result => { phase = 4 }
+        .Cancelled => { phase = 5 }
+    }
+    if (phase == 4 || phase == 5) && free == 0 {
+        h = 3
+        r = 7
+    }
+    if h != 0 && health != 4 {
+        health = h
+        reason = r
+    }
+    [0, health, reason, 5000, phase, free, result, e.step]
+}
+
+fn Buch.tentakel(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64) -> [u64; 8] needs { std.sys.Fs, std.sys.Clock, Sys } fails { Halt } {
+    let op = f[0]
+    let k = Schluessel { c: f[1], j: f[2] }
+    let used: u64 = match op { 20 | 27 => 3, 22 | 24 | 25 => 4, 26 => 5, 23 => 6, _ => 8 }
+    for i in used..8 { if f[i] != 0 { return code(1) } }
+    if k.c == 0 || (op != 20 && k.j == 0) { return code(1) }
+    if op == 20 { return b.status(k, cards) }
+    let old = b.orders.von(k)
+    if op == 21 || op == 27 {
+        if old is .Some(_) { return code(5) }
+        if b.orders.offen(id) is .Some(_) || b.plaetze.contains(id) { return code(1) }
+        let e = Auftrag { owner: 0, model: f[3], phase: .Rejected, step: 0 }
+        if op == 27 {
+            b.orders.put(k, e)?
+            return NULL
+        }
+        if f[3] == 0 || f[4] == 0 || f[7] > 300_000 { return code(1) }
+        let gute: Vec<Card> = []
+        for c in cards { if brauchbar(c, cards) { gute.push(c) } }
+        let reply = if gute.len() == 0 { code(4) } else {
+            b.platz(id, [10, 0, f[4], f[5], f[6], f[3], k.c, f[7]], gute, stamp)?
+        }
+        if reply[0] == 0 {
+            e.owner = id
+            e.phase = .Waiting
+        } else if reply[0] == 2 || reply[0] == 4 {
+            e.phase = .Busy
+        }
+        b.orders.put(k, e)?
+        return reply
+    }
+    let .Some(e) = old else { return code(1) }
+    let same = false
+    if b.orders.offen(id) is .Some(x) { same = e.owner == id && x == k }
+    let a = f[3]
+    if op == 26 {
+        // Später Abschluss braucht die ursprüngliche Sitzungskennung als Beleg.
+        let ausgang: Phase = match a { 0 => .Cancelled, 1 => .Done, 2 => .Result, _ => return code(1) }
+        if f[4] == 0 || e.owner != f[4] { return code(1) }
+        if e.phase == ausgang { return NULL }
+        if !(same || e.phase == .Unknown) || (e.step == 0 && ausgang != .Cancelled) { return code(1) }
+        if same && (e.phase is .Running | .Granted) {
+            if b.platz_von(id) is .Some(p) {
+                if p.modell == e.model { let _ = b.platz(id, code(13), cards, stamp)? }
+            }
+        }
+        e.phase = ausgang
+        b.orders.put(k, e)?
+        if same && b.plaetze.contains(id) { let _ = b.platz(id, NULL, cards, stamp)? }
+        return NULL
+    }
+    if !same { return code(5) }
+    // Rückgabe und Abschluss funktionieren auch nach Verlust der Karte.
+    if op >= 22 && op <= 24 && !b.karte_bereit(id, cards) { return code(4) }
+    let reply = NULL
+    if op == 22 && (e.phase is .Waiting | .Between) {
+        reply = b.platz(id, [11, a, 0, 0, 0, 0, 0, 0], cards, stamp)?
+        if reply[0] == 0 { d_sichern(b.platzbuch, true)? }
+        return reply
+    }
+    if op == 23 && (e.phase is .Waiting | .Between) && e.step != std.u64.MAX && e.step + 1 == a {
+        reply = b.platz(id, [12, e.model, f[4], f[5], 0, 0, 0, 0], cards, stamp)?
+        if reply[0] != 0 { return reply }
+        // Kennung und Schrittnummer sind vor der Zusage dauerhaft. Nach einem
+        // Neustart werden erteilte und laufende Schritte zu „unbekannt“.
+        d_sichern(b.platzbuch, true)?
+        b.orders.put(k, Auftrag { step: a, phase: .Granted, ..e })?
+        return reply
+    }
+    // Beginn und Ende eines Schritts verändern nur den Stand dieser Leitung.
+    if op == 24 && e.phase == .Granted && a == e.step && b.am_leben(id) {
+        b.orders.entries.insert(k, Auftrag { phase: .Running, ..e })
+        return reply
+    }
+    if op == 25 && e.phase == .Running && a == e.step {
+        reply = b.platz(id, code(13), cards, stamp)?
+        if reply[0] == 0 { b.orders.entries.insert(k, Auftrag { phase: .Between, ..e }) }
+        return reply
+    }
+    code(1)
+}

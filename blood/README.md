@@ -1,15 +1,45 @@
-# Zeitbudget in Blood
+# Der Dienst in Blood
 
-`budget.blood` beantwortet zwei Fragen des Dienstes in [Blood](https://github.com/anomalyco/blood) 0.0.26: Passt eine Dauer noch ins Budget, und wie viel Zeit ist übrig? Das Zeitbuch, die Grenzwerte und der Wiederanlauf bleiben in Rust.
+Vergabe, Zeitbudget, Reihenfolge, TENTAKEL, Prozessüberwachung, Steuerleitung, Treiberabfrage und Anzeige sind in [Blood](https://github.com/anomalyco/blood) 0.0.26 geschrieben. Protokolle 3, 4 und 5, das Lagebild und alle Bücher unter `.gpuschlopf` sind unverändert. Vorhandene Clients laufen ohne Änderung weiter, ein vorhandener Datenbestand wird übernommen.
 
-Rust ist der Standard. Zum Zuschalten unter Windows (Blood, LLVM und Visual Studio Build Tools nötig):
+| Datei | Inhalt |
+|---|---|
+| `main` | Programmstart, `--dienst`, `--status-v1`, `--bilanz`, Anzeige |
+| `dienst` | Verbindungen, Sensorauftrag, Betrieb |
+| `leitung` | Pipe und Lagebild |
+| `vergabe`, `platz`, `auftrag` | Protokoll 3, 4 und TENTAKEL mit ihren Büchern |
+| `budget`, `plan` | Rechenzeit und Reihenfolge |
+| `umwelt` | Prozesse, Windows-Jobs, Anmeldesitzung |
+| `karten`, `hardware` | NVML und Rechnerdaten |
+| `tests`, `probe` | Regeltests und Prüfprogramm für `cargo test` |
 
-1. Im Ordner `blood` bauen: `blood build gpuschlopf_budget --emit cdylib -o gpuschlopf_budget.dll`
-2. Die DLL neben `gpuschlopf.exe` legen, etwa nach `target\release`.
-3. Den Dienst mit der Umgebungsvariable `GPUSCHLOPF_BLOOD=1` starten. Er meldet `Zeitbudget: Blood`.
+## Bauen unter Windows x64
 
-Fehlt die DLL, passt ihre Version nicht oder tritt in Blood ein Laufzeitfehler auf, rechnet Rust. Zum Abschalten die Variable entfernen.
+1. Visual Studio Build Tools mit C++ und Windows SDK sowie LLVM ab Version 16 installieren. `clang` und `lld-link` müssen im Suchpfad stehen.
+2. In PowerShell Blood in genau dieser Version einrichten:
 
-Vergleich beider Rechenwege: `GPUSCHLOPF_BLOOD_LIB` auf die Bibliothek setzen und `cargo test --release --lib -- --ignored blood --nocapture` ausführen.
+~~~powershell
+curl.exe -fsSL -o install.ps1 https://raw.githubusercontent.com/anomalyco/blood/v0.0.26/tools/install/install.ps1
+.\install.ps1 -Version 0.0.26 -ExpectedSha256 99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb
+~~~
 
-Blood ist laut Hersteller sehr früh, nicht für den Produktivbetrieb gedacht und vor 1.0 ohne Abwärtskompatibilität.
+3. `%LOCALAPPDATA%\Programs\Blood\bin` in den Suchpfad aufnehmen und `Dienst starten.cmd` öffnen.
+
+Rust ist für den Dienst nicht nötig, nur für die Tests und für Projekte, die die Bibliothek in `src/` einbinden.
+
+## Prüfen
+
+    cd blood
+    blood check
+    blood test
+    blood build gpuschlopf.probe.main -o ../target/blood/probe.exe
+    cd ..
+    cargo test
+
+Unter Linux heißt die Datei `target/blood/probe`. Die Tests starten das Prüfprogramm mit simulierten Karten und echten Prozessen. Es gehört nicht zur Auslieferung.
+
+## Einordnung
+
+Der Hersteller bezeichnet Blood als sehr früh und nicht für den Produktivbetrieb gedacht, Windows als experimentell. Vor Version 1.0 gibt es keine Abwärtskompatibilität. Deshalb ist die Version in `package.blood` festgelegt und wird nur zusammen mit grünen Tests gewechselt.
+
+Einen Laufzeitfehler beantwortet der Dienst mit dem Ende des Prozesses. Beim nächsten Start gelten die Bücher, offene Zusagen bleiben gesperrt.

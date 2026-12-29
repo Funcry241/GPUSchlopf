@@ -4,7 +4,8 @@ Für diese Fassung gilt TENTAKEL.md. Der folgende Einzeltest ist ausschließlich
 
 GpuSchlopf r16 – Einzeltest unter Windows x64
 
-Nur Quellcode. Git, Rust Stable für MSVC und die C++-Buildtools mit
+Nur Quellcode. Git, Blood 0.0.26 (blood\README.md), Rust Stable für
+DepotSchlopf und die C++-Buildtools mit
 Windows SDK müssen installiert sein. Der Bau erfolgt lokal.
 Falls GpuSchlopf r16 (03d65d3) läuft, das Fenster offen lassen.
 Sonst im Repository Dienst starten.cmd öffnen.

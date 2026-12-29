@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0" || goto fehler
-cargo build --release --locked --bin gpuschlopf || goto fehler
+call tools.cmd || goto fehler
 ".\target\release\gpuschlopf.exe" --dienst
 if errorlevel 1 goto fehler
 exit /b 0

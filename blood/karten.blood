@@ -1,0 +1,308 @@
+/// Kleine, nur lesende NVML-Schnittstelle. Die Bibliothek gehört zum Treiber
+/// und bleibt bis zum Prozessende geladen.
+namespace gpuschlopf
+
+/// Aufrufe über die Adressen aus der Treiberbibliothek. ABI aus nvml.h.
+pub extern service Nvml {
+    @indirect fn ohne(fp: u64) -> u32
+    @indirect fn anzahl(fp: u64, mut n: u32) -> u32
+    @indirect fn version(fp: u64, @ptr mut s: [u8], n: u32) -> u32
+    @indirect fn geraet(fp: u64, i: u32, mut h: u64) -> u32
+    @indirect fn text(fp: u64, h: u64, @ptr mut s: [u8], n: u32) -> u32
+    @indirect fn pci(fp: u64, h: u64, @ptr mut s: [u32]) -> u32
+    @indirect fn speicher(fp: u64, h: u64, @ptr mut s: [u64]) -> u32
+    @indirect fn zahl(fp: u64, h: u64, mut n: u32) -> u32
+    @indirect fn grad(fp: u64, h: u64, art: u32, mut n: u32) -> u32
+}
+
+pub shareable extern service Lader {
+    @target(os: "windows") fn laden(@ptr pfad: [u16], frei: u64, wie: u32) -> u64 = "LoadLibraryExW"
+    @target(os: "windows") fn symbol(m: u64, name: std.ffi.CStr) -> Option<Griff> = "GetProcAddress"
+    @target(os: "linux") fn dlopen(name: std.ffi.CStr, wie: i32) -> u64 = "dlopen"
+    @target(os: "linux") fn dlsym(m: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+}
+
+@derive(Copy)
+priv struct Api {
+    zahl: u64, geraet: u64, name: u64, uuid: u64, pci: u64, speicher: u64, last: u64, grad: u64
+    leistung: u64, anzeige: u64, gen: u64, breite: u64, max_gen: u64, max_breite: u64
+}
+
+/// Messwerte einer Karte. `None` heißt nicht verfügbar, nie null.
+pub struct Geraet {
+    priv h: u64
+    name: str
+    bus: str
+    gesamt: u64 = 0
+    benutzt: u64 = 0
+    frei: Option<u64> = .None
+    last: Option<u32> = .None
+    temp: Option<u32> = .None
+    leistung: Option<u32> = .None
+    gen: Option<u32> = .None
+    breite: Option<u32> = .None
+    max_gen: Option<u32> = .None
+    max_breite: Option<u32> = .None
+    erstes: u64 = 0
+}
+
+pub struct Sitzung {
+    priv api: Api
+    priv ende: u64
+    treiber: str
+    karten: Vec<Geraet>
+    fehler: Vec<str>
+    laden_ns: u64
+    init_ns: u64
+}
+
+priv fn sym(m: u64, name: std.ffi.CStr) -> u64 needs { Lader } {
+    if std.os.target() == .Windows { return adresse(Lader.symbol(m, name)) }
+    Lader.dlsym(m, name)
+}
+
+/// Nur aus den Verzeichnissen des Treibers, nie aus dem Arbeitsordner.
+priv fn bibliothek() -> u64 needs { Lader, Sys, std.sys.Env } {
+    if std.os.target() != .Windows { return Lader.dlopen(c"libnvidia-ml.so.1", 2) }
+    let pfad = [0u16; 1024]
+    let n = Sys.system_dir(mut pfad, 512).to_u64()
+    if n > 0 && n < 512 {
+        for w in breit("\\nvml.dll") {
+            pfad[n] = w
+            n = n + 1
+        }
+        let m = Lader.laden(pfad, 0, 0)
+        if m != 0 { return m }
+    }
+    let .Some(p) = std.sys.Env.var("ProgramFiles") else { return 0 }
+    if p.len() < 3 || p.byte(1) != 58 { return 0 }
+    Lader.laden(breit("$p\\NVIDIA Corporation\\NVSMI\\nvml.dll"), 0, 0)
+}
+
+priv fn bis_null(b: [u8]) -> str {
+    let n: u64 = 0
+    while n < b.len() && b[n] != 0 { n = n + 1 }
+    text_aus(b[0..n])
+}
+
+pub fn Sitzung.open() -> Sitzung needs { Nvml, Lader, Sys, std.sys.Env, std.sys.Clock } fails { Halt } {
+    let t = std.sys.Clock.now()
+    let m = bibliothek()
+    if m == 0 { fail Halt { text: "Die Bibliothek des NVIDIA-Treibers fehlt" } }
+    let api = Api {
+        zahl: sym(m, c"nvmlDeviceGetCount_v2"), geraet: sym(m, c"nvmlDeviceGetHandleByIndex_v2")
+        name: sym(m, c"nvmlDeviceGetName"), uuid: sym(m, c"nvmlDeviceGetUUID")
+        pci: sym(m, c"nvmlDeviceGetPciInfo_v3"), speicher: sym(m, c"nvmlDeviceGetMemoryInfo_v2")
+        last: sym(m, c"nvmlDeviceGetUtilizationRates"), grad: sym(m, c"nvmlDeviceGetTemperature")
+        leistung: sym(m, c"nvmlDeviceGetPowerUsage"), anzeige: sym(m, c"nvmlDeviceGetDisplayActive")
+        gen: sym(m, c"nvmlDeviceGetCurrPcieLinkGeneration"), breite: sym(m, c"nvmlDeviceGetCurrPcieLinkWidth")
+        max_gen: sym(m, c"nvmlDeviceGetMaxPcieLinkGeneration"), max_breite: sym(m, c"nvmlDeviceGetMaxPcieLinkWidth")
+    }
+    let init = sym(m, c"nvmlInit_v2")
+    let ende = sym(m, c"nvmlShutdown")
+    let version = sym(m, c"nvmlSystemGetDriverVersion")
+    if init == 0 || ende == 0 || version == 0 || api.zahl == 0 || api.geraet == 0 || api.name == 0 || api.pci == 0 {
+        fail Halt { text: "Die Treiberbibliothek ist unvollständig" }
+    }
+    let laden_ns = std.sys.Clock.now() - t
+    let t = std.sys.Clock.now()
+    pruefen(Nvml.ohne(init), "Initialisierung")?
+    let init_ns = std.sys.Clock.now() - t
+    let n: u32 = 0
+    let r = Nvml.anzahl(api.zahl, mut n)
+    if r != 0 || n == 0 {
+        let _ = Nvml.ohne(ende)
+        pruefen(r, "Gerätezahl")?
+        fail Halt { text: "Keine NVIDIA-Geräte" }
+    }
+    let v = [0u8; 96]
+    let treiber = if Nvml.version(version, mut v, 96) == 0 { bis_null(v) } else { "–" }
+    let s = Sitzung { api, ende, treiber, karten: [], fehler: [], laden_ns, init_ns }
+    for i in 0u32..n {
+        let g = try s.erkennen(i)
+        match move g {
+            .Ok(x) => s.karten.push(move x),
+            .Err(e) => s.fehler.push("GPU $i: ${e.text}"),
+        }
+    }
+    s
+}
+
+pub fn Sitzung.zu(move s: Sitzung) needs { Nvml } { let _ = Nvml.ohne(s.ende) }
+
+priv fn pruefen(r: u32, was: str) fails { Halt } {
+    if r != 0 { fail Halt { text: "$was: NVML-Fehler $r" } }
+}
+
+fn Sitzung.erkennen(s: Sitzung, i: u32) -> Geraet needs { Nvml } fails { Halt } {
+    let h: u64 = 0
+    pruefen(Nvml.geraet(s.api.geraet, i, mut h), "Gerätezugriff")?
+    if h == 0 { fail Halt { text: "Leeres Gerätehandle" } }
+    let name = [0u8; 96]
+    pruefen(Nvml.text(s.api.name, h, mut name, 96), "Name")?
+    let .Some(bus) = pci_text(s.api, h) else { fail Halt { text: "PCI nicht verfügbar" } }
+    Geraet {
+        h, name: bis_null(name), bus
+        max_gen: zahl_von(s.api.max_gen, h), max_breite: zahl_von(s.api.max_breite, h)
+    }
+}
+
+/// nvmlPciInfo_t: 68 Bytes, die lange Adresse beginnt bei Byte 36.
+priv fn pci_text(api: Api, h: u64) -> Option<str> needs { Nvml } {
+    let w = [0u32; 24]
+    if Nvml.pci(api.pci, h, mut w) != 0 { return .None }
+    let b = [0u8; 32]
+    for i in 0u64..32 { b[i] = (w[9 + i / 4] >> (8 * (i % 4)).to_u32()).to_u8() }
+    .Some(bis_null(b))
+}
+
+priv fn zahl_von(fp: u64, h: u64) -> Option<u32> needs { Nvml } {
+    let n: u32 = 0
+    if fp != 0 { if Nvml.zahl(fp, h, mut n) == 0 { return .Some(n) } }
+    .None
+}
+
+/// Liest alle Karten. Leistung und PCIe dienen nur der ausführlichen Anzeige.
+pub fn Sitzung.lesen(mut s: Sitzung, alles: bool) needs { Nvml, std.sys.Clock } {
+    for g in mut s.karten { messen_eine(s.api, mut g, alles) }
+}
+
+priv fn messen_eine(a: Api, mut g: Geraet, alles: bool) needs { Nvml, std.sys.Clock } {
+    let t = std.sys.Clock.now()
+    g.frei = .None
+    // nvmlMemory_v2_t: Version, gesamt, reserviert, frei, benutzt.
+    let m: [u64; 5] = [(2u64 << 24) | 40, 0, 0, 0, 0]
+    if a.speicher != 0 {
+        if Nvml.speicher(a.speicher, g.h, mut m) == 0 {
+            g.gesamt = m[1]
+            g.frei = .Some(m[3])
+            g.benutzt = m[4]
+        }
+    }
+    // nvmlUtilization_t: Rechenlast, Speicherlast.
+    let u = [0u64; 1]
+    g.last = .None
+    if a.last != 0 { if Nvml.speicher(a.last, g.h, mut u) == 0 { g.last = .Some((u[0] & 0xFFFF_FFFF).to_u32()) } }
+    let n: u32 = 0
+    g.temp = .None
+    if a.grad != 0 { if Nvml.grad(a.grad, g.h, 0, mut n) == 0 { g.temp = .Some(n) } }
+    if alles {
+        g.leistung = zahl_von(a.leistung, g.h)
+        g.gen = zahl_von(a.gen, g.h)
+        g.breite = zahl_von(a.breite, g.h)
+        if g.erstes == 0 { g.erstes = std.sys.Clock.now() - t }
+    }
+}
+
+pub fn Sitzung.vollstaendig(s: Sitzung) -> bool {
+    if s.fehler.len() > 0 || s.karten.len() == 0 { return false }
+    for g in s.karten { if g.frei is .None { return false } }
+    true
+}
+
+/// Hexziffern eines Textes ohne Trennzeichen. `None` bei anderen Zeichen.
+pub fn hexzahl(t: str, trenner: str) -> Option<(u64, u64, u64)> {
+    let hoch: u64 = 0
+    let tief: u64 = 0
+    let n: u64 = 0
+    for i in 0u64..t.len() {
+        let b = t.byte(i)
+        let egal = false
+        for j in 0u64..trenner.len() { if trenner.byte(j) == b { egal = true } }
+        if egal { continue }
+        let z: u8 = if b >= 48 && b <= 57 { b - 48 } else if b >= 65 && b <= 70 { b - 55 } else if b >= 97 && b <= 102 { b - 87 } else { return .None }
+        hoch = (hoch << 4) | (tief >> 60)
+        tief = (tief << 4) | z.to_u64()
+        n = n + 1
+    }
+    .Some((n, hoch, tief))
+}
+
+/// `GPU-` und 32 Hexziffern. Andere Formen gelten als unbekannt.
+pub fn kennung(t: str) -> (u64, u64) {
+    let .Some(rest) = nach(t, "GPU-") else { return (0, 0) }
+    let .Some(x) = hexzahl(rest, "-") else { return (0, 0) }
+    if x.0 == 32 { (x.1, x.2) } else { (0, 0) }
+}
+
+/// Karten für die Vergabe. PCI-Adresse und Gerätekennung werden je Messung neu
+/// gelesen, damit ein Gerätewechsel auffällt.
+pub fn Sitzung.karten_lesen(s: Sitzung) -> Vec<Card> needs { Nvml, std.sys.Clock } {
+    let a = s.api
+    let out: Vec<Card> = []
+    for alt in s.karten {
+        let g = Geraet { h: alt.h, name: "", bus: "" }
+        messen_eine(a, mut g, false)
+        let bus: u64 = 0
+        if pci_text(a, g.h) is .Some(t) {
+            if hexzahl(t, ":.") is .Some(x) { if x.0 > 0 && x.0 <= 16 { bus = x.2 } }
+        }
+        let k: (u64, u64) = (0, 0)
+        if a.uuid != 0 {
+            let id = [0u8; 96]
+            if Nvml.text(a.uuid, g.h, mut id, 96) == 0 { k = kennung(bis_null(id)) }
+        }
+        let temp: Option<u64> = if g.temp is .Some(t) { .Some(t.to_u64()) } else { .None }
+        out.push(Card {
+            bus, free: (g.frei ?? 0) >> 20, total: if g.frei is .Some(_) { g.gesamt >> 20 } else { 0 }
+            load: (g.last ?? 101).to_u64(), temp, display: (zahl_von(a.anzeige, g.h) ?? 1) != 0
+            hoch: k.0, tief: k.1
+        })
+    }
+    out
+}
+
+/// Ausgabe ohne führende Null bei der Adresse bleibt dem Treiber überlassen.
+priv fn oder_strich(n: Option<u32>, einheit: str) -> str { if n is .Some(x) { "$x $einheit" } else { "–" } }
+
+pub fn dreistellig(n: u64) -> str { if n < 10 { "00$n" } else if n < 100 { "0$n" } else { "$n" } }
+
+pub fn Sitzung.zeigen(s: Sitzung, mut out: str, erstmals: bool) {
+    for e in s.fehler { out.push("$e\n") }
+    for g in s.karten {
+        out.push("${g.name}  (PCI ${g.bus})\n")
+        if g.frei is .Some(f) {
+            out.push("  VRAM gesamt ${g.gesamt >> 20} MiB | belegt ${g.benutzt >> 20} MiB | frei ${f >> 20} MiB\n")
+        } else {
+            out.push("  VRAM –\n")
+        }
+        out.push("  GPU-Last ${oder_strich(g.last, "%")} | Temperatur ${oder_strich(g.temp, "°C")} | Leistung ")
+        if g.leistung is .Some(mw) {
+            out.push("${mw / 1000}.${dreistellig((mw % 1000).to_u64())} W")
+        } else {
+            out.push("–")
+        }
+        out.push(" · Treiber ${s.treiber}\n  PCIe aktuell ${pcie(g.gen, g.breite)} | Maximum ${pcie(g.max_gen, g.max_breite)}")
+        if erstmals { out.push(" | erstes Lesen ${dauer(g.erstes)}") }
+        out.push("\n")
+    }
+}
+
+priv fn pcie(gen: Option<u32>, breite: Option<u32>) -> str {
+    let .Some(g) = gen else { return "–" }
+    let .Some(b) = breite else { return "–" }
+    "Gen$g x$b"
+}
+
+/// Dauer in der passenden Einheit mit drei Stellen.
+pub fn dauer(ns: u64) -> str {
+    if ns >= 1_000_000_000 {
+        "${ns / 1_000_000_000}.${dreistellig(ns / 1_000_000 % 1000)}s"
+    } else if ns >= 1_000_000 {
+        "${ns / 1_000_000}.${dreistellig(ns / 1000 % 1000)}ms"
+    } else {
+        "${ns / 1000}.${dreistellig(ns % 1000)}µs"
+    }
+}
+
+/// Dauer für Menschen, mit Komma.
+pub fn zeit(us: u64) -> str {
+    if us >= 100_000 {
+        let ms = (us + 500) / 1000
+        "${ms / 1000},${dreistellig(ms % 1000)} s"
+    } else if us >= 1000 {
+        "${us / 1000},${dreistellig(us % 1000)} ms"
+    } else {
+        "$us µs"
+    }
+}
