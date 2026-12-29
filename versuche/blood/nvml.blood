@@ -1,0 +1,53 @@
+/// NVML ohne Verknüpfung beim Bauen: laden, Symbol suchen, aufrufen.
+namespace gpu.nvml
+
+extern service Dl {
+    @target(os: "linux") fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    @target(os: "linux") fn dlsym(handle: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    @target(os: "windows") fn load_library(path: std.ffi.CStr) -> u64 = "LoadLibraryA"
+    @target(os: "windows") fn get_proc(handle: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress"
+}
+
+/// Versuch: Suche nach Namen, damit die Testbibliothek neben der EXE gefunden wird.
+/// Im Dienst gehört hier wie in `src/win.rs` der volle Treiberpfad hin.
+fn open() -> u64 needs { Dl } {
+    if std.os.target() is .Windows { Dl.load_library(c"nvml.dll") } else { Dl.dlopen(c"libnvidia-ml.so.1", 2) }
+}
+
+extern service Call {
+    @indirect fn simple(fp: u64) -> u32
+    @indirect fn count(fp: u64, mut n: u32) -> u32
+    @indirect fn device(fp: u64, i: u32, mut h: u64) -> u32
+    @indirect fn temp(fp: u64, h: u64, sensor: u32, mut t: u32) -> u32
+}
+
+@derive(Show, Eq)
+pub enum Fault { Library, Symbol, Code { code: u32 } }
+
+fn sym(lib: u64, name: std.ffi.CStr) -> u64 needs { Dl } fails { Fault } {
+    let p = if std.os.target() is .Windows { Dl.get_proc(lib, name) } else { Dl.dlsym(lib, name) }
+    if p == 0 { fail Fault.Symbol }
+    p
+}
+
+fn ok(code: u32) fails { Fault } { if code != 0 { fail Fault.Code { code } } }
+
+pub fn temperatures() -> Vec<u32> needs { Dl, Call } fails { Fault } {
+    let lib = open()
+    if lib == 0 { fail Fault.Library }
+    let device = sym(lib, c"nvmlDeviceGetHandleByIndex_v2")?
+    let temp = sym(lib, c"nvmlDeviceGetTemperature")?
+    ok(Call.simple(sym(lib, c"nvmlInit_v2")?))?
+    let n: u32 = 0
+    ok(Call.count(sym(lib, c"nvmlDeviceGetCount_v2")?, mut n))?
+    let out: Vec<u32> = []
+    for i in 0..n {
+        let h: u64 = 0
+        let t: u32 = 0
+        ok(Call.device(device, i, mut h))?
+        ok(Call.temp(temp, h, 0, mut t))?
+        out.push(t)
+    }
+    ok(Call.simple(sym(lib, c"nvmlShutdown")?))?
+    out
+}

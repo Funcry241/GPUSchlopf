@@ -1,0 +1,8 @@
+.blood/
+/app
+*.exe
+*.dll
+*.so.1
+*.lib
+*.exp
+*.obj
