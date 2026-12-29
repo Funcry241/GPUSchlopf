@@ -1,12 +1,14 @@
-# GPUSchlopf r21
+# GpuSchlopf r21
 
-[Tray 1.0 für Windows x64](Tray/README.md) startet GPUSchlopf ohne Konsolenfenster. Nach dem ersten Dienststatus ist der Autostart für das eigene Windows-Konto standardmäßig aktiv. Über **Einstellungen → Mit Windows starten** lässt er sich dauerhaft ausschalten. Der bisherige Konsolenstart bleibt separat verfügbar.
+[Tray 1.0 für Windows x64](Tray/README.md) startet GpuSchlopf ohne Konsolenfenster. Nach dem ersten Dienststatus ist der Autostart für das eigene Windows-Konto standardmäßig aktiv. Über **Einstellungen → Mit Windows starten** lässt er sich dauerhaft ausschalten. Der bisherige Konsolenstart bleibt separat verfügbar.
 
 [TENTAKEL 1.1](TENTAKEL.md) ergänzt Transport 5 um eine reine Statusleitung. Die bisherigen Wege 3 und 4 bleiben erhalten. Die r21-Konsolenversion bestand den Windows-Selbsttest und meldete auf dem Zielrechner eine betriebsbereite GPU. Die Tray-Anzeige, die Anmeldung mit Autostart und die echte Modellberechnung bleiben auf Windows zu prüfen.
 
 r21 ist der eingefrorene Quellstand für TENTAKEL 1.1.0. Der Vertrag in TENTAKEL.md, die Beispielantworten und die Tests bilden die Referenz. Änderungen am Dienst erfordern einen neuen, getrennt geprüften Stand. Keine automatische Aktualisierung. Bei einem Wechsel den alten Ordner getrennt behalten und die gemeinsamen Betriebsdaten im Stillstand sichern. Vor der produktiven Nutzung müssen echte GPU-Arbeit einschließlich Fehlerbehandlung und Konkurrenz auf dem Zielrechner geprüft sein.
 
-Seit r19 schreibt GPUSchlopf pro vollständig gemeldetem Schritt einen dauerhaften Eintrag ins TENTAKEL-Auftragsbuch. Die Zeit- und Platzbuchung bleibt getrennt. Siehe TENTAKEL.md für das Wiederanlaufverhalten.
+Seit r19 schreibt GpuSchlopf pro vollständig gemeldetem Schritt einen dauerhaften Eintrag ins TENTAKEL-Auftragsbuch. Die Zeit- und Platzbuchung bleibt getrennt. Siehe TENTAKEL.md für das Wiederanlaufverhalten.
+
+Der [optionale Prüfstand für TENTAKEL](tests/blood/README.md) untersucht verspätete Antworten, Neustarts und konkurrierende Rechenfenster. Der Dienst und sein regulärer Build benötigen kein Blood.
 
 Der historische Papierlauf für PR 799 ist keine aktuelle Einbauanweisung. Kein Start von DepotSchlopf für die Schnittstellenprüfung erforderlich.
 

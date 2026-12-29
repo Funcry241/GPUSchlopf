@@ -1,4 +1,4 @@
-GPUSchlopf · Tray 1.0 für r21 · Windows x64 · TENTAKEL 1.1.0
+GpuSchlopf · Tray 1.0 für r21 · Windows x64 · TENTAKEL 1.1.0
 
 Erster Start
 1. Alle GPU-Aufträge abschließen und Modellprozesse regulär beenden. Erst dann das bisherige Fenster von 02-Dienst.cmd schließen. Die Tray-Version beendet keine fremde Instanz.

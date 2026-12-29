@@ -1,4 +1,4 @@
-# GPUSchlopf Tray 1.0 für Windows x64
+# GpuSchlopf Tray 1.0 für Windows x64
 
 Die [Bedienanleitung](START.txt) gehört zum privaten Paket. Der Quellstand enthält keine ausführbare Datei. Die Tray-Version startet einen eigenen Hintergrundprozess mit der Dienstlogik von r21 und der Schnittstelle TENTAKEL 1.1.0. Vor dem Wechsel alle Aufträge und Modellprozesse abschließen und den alten Konsolendienst beenden. Nur `GPUSchlopf-Tray.exe` aus einem dauerhaften Ordner starten.
 
