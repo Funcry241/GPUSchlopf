@@ -74,6 +74,7 @@ jobs:
           Rename-Item 'C:\Program Files\Microsoft Visual Studio' VS-weg
           Rename-Item 'C:\ProgramData\Microsoft\VisualStudio\Packages\_Instances' _Instances-weg
           Rename-Item 'C:\Program Files (x86)\Windows Kits\10\Lib' Lib-weg -ErrorAction Continue
+          Rename-Item 'C:\Program Files (x86)\Windows Kits\10\Include' Include-weg -ErrorAction Continue
           Get-Command clang -All -ErrorAction SilentlyContinue | Format-List Source
           $t = Get-Date
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File target\paket\Tray\bauen.ps1 -Ziel "$env:RUNNER_TEMP\neu" -Fassung frisch
