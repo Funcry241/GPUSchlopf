@@ -71,11 +71,21 @@ function Bereit {
     $false
 }
 
+# 0 frei, 10 belegt. Alles andere heißt, dass die neue Fassung hier gar nicht läuft.
+function Belegt($programm) {
+    try { (Start-Process -FilePath $programm -ArgumentList '--belegt' -WindowStyle Hidden -PassThru -Wait).ExitCode } catch { -1 }
+}
+
 function Einrichten($neu, $ordner) {
     $quelle = Entpacken $neu $ordner
     if (Laufende) {
         $gesagt = $false
-        while ((Start-Process -FilePath "$quelle\gpuschlopf.exe" -ArgumentList '--belegt' -WindowStyle Hidden -PassThru -Wait).ExitCode -ne 0) {
+        while ($stand = Belegt "$quelle\gpuschlopf.exe") {
+            if ($stand -ne 10) {
+                New-Item -ItemType Directory -Force -Path $ziel | Out-Null
+                Set-Content -LiteralPath $merk $neu.Name -Encoding ASCII
+                throw "Die Fassung $($neu.Name) startet hier nicht. Der bisherige Dienst läuft weiter."
+            }
             if ($Anmeldung) { return }
             if (-not $gesagt) { Write-Host 'Gerade hält noch ein Modell die Karte. Ich warte, bis es fertig ist.'; $gesagt = $true }
             Start-Sleep -Seconds 2

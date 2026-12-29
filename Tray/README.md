@@ -10,9 +10,9 @@ Ein Linksklick zeigt die letzte Messung. **Jetzt prüfen** fordert eine frische 
 
 ## Aktualisierung
 
-Beim Start ruft die Oberfläche einmal `einrichten.ps1` auf und beendet sich. Das Skript fragt GitHub nach der neuesten Fassung und startet danach die Oberfläche mit `--gestartet`. Ohne Netz startet die vorhandene Fassung nach höchstens zehn Sekunden. Meldet sich eine neue Fassung nicht, kommt die vorherige aus dem Ordner `vorher` zurück. Die Datei `gesperrt` merkt sich, welche Fassung hier nicht startet.
+Beim Start ruft die Oberfläche einmal `einrichten.ps1` auf und beendet sich. Das Skript fragt GitHub nach der neuesten Fassung und startet danach die Oberfläche mit `--gestartet`. Ohne Netz startet die vorhandene Fassung nach höchstens zehn Sekunden. Meldet sich eine neue Fassung nicht, kommt die vorherige aus dem Ordner `vorher` zurück. Läuft das neue Programm gar nicht, bleibt der bisherige Dienst unberührt. Die Datei `gesperrt` merkt sich, welche Fassung hier nicht startet.
 
-Ein laufender Dienst wird nur abgelöst, wenn `gpuschlopf.exe --belegt` 0 liefert. Der Aufruf liest die Bücher und das Lagebild und funktioniert auch bei einem Dienst ab r12.
+Ein laufender Dienst wird nur abgelöst, wenn `gpuschlopf.exe --belegt` 0 liefert, 10 heißt belegt. Der Aufruf liest die Bücher und das Lagebild und funktioniert auch bei einem Dienst ab r12.
 
 ## Prüfen und bauen
 

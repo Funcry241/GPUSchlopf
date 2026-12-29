@@ -135,7 +135,7 @@ pub fn main() -> u8 needs { std.sys.Threads } {
         provide { Sys, Netz, Lader, Technik, Nvml, Com } {
             let a = std.sys.Env.arg(0) ?? ""
             if a == "--belegt" {
-                return if belegt(heim()) catch { _ => true } { 1 } else { 0 }
+                return if belegt(heim()) catch { _ => true } { 10 } else { 0 }
             }
             if a == "--dienst" || a == "--host" {
                 let wirt = a == "--host"

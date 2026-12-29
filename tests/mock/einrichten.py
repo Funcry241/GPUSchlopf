@@ -20,11 +20,11 @@ ziel = heim / "Programs/GpuSchlopf"
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
-def zip(name, kaputt=False):
+def zip(name, ersatz=None):
     ordner = tmp / name
     shutil.copytree(paket, ordner)
-    if kaputt:
-        shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32/where.exe", ordner / "gpuschlopf.exe")
+    if ersatz:
+        shutil.copyfile(ersatz, ordner / "gpuschlopf.exe")
     return shutil.make_archive(str(tmp / name), "zip", ordner)
 
 
@@ -57,7 +57,11 @@ def autostart(wert=None):
 
 for n in ("eins", "zwei"):
     zip(n)
-zip("defekt", True)
+# „defekt“ läuft gar nicht. „stumm“ meldet nur, dass die Karte frei ist, der Dienst darin startet nie.
+zip("defekt", Path(os.environ["SystemRoot"]) / "System32/where.exe")
+(tmp / "stumm.c").write_text('#include <string.h>\nint main(int n, char **a) { return n > 1 && !strcmp(a[1], "--belegt") ? 0 : 3; }\n')
+subprocess.run(["clang", "stumm.c", "-o", "stumm.exe"], cwd=tmp, check=True)
+zip("stumm", tmp / "stumm.exe")
 
 # Ein bisheriger Konsolendienst mit belegtem Platz läuft schon, der alte Autostart zeigt woanders hin.
 autostart('"C:\\alt\\GPUSchlopf-Tray.exe"')
@@ -86,10 +90,11 @@ assert autostart() == f'"{ziel}\\GpuSchlopf-Tray.exe"', autostart()
 assert start("eins") == 0
 assert start("zwei") == 0
 assert (ziel / "VERSION").read_text().strip() == "zwei"
-assert start("defekt") == 1
-assert (ziel / "VERSION").read_text().strip() == "zwei"
-assert frage("--status-v1", "1") == 0
-assert start("defekt") == 0
+for n in ("defekt", "stumm"):
+    assert start(n) == 1
+    assert (ziel / "VERSION").read_text().strip() == "zwei"
+    assert frage("--status-v1", "1") == 0
+    assert start(n) == 0
 
 # Windows-Anmeldung: Der Autostart ruft erst das Skript, das danach die Oberfläche startet.
 subprocess.run(["powershell.exe", "-NoProfile", "-Command",
