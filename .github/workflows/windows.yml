@@ -76,6 +76,9 @@ jobs:
           Rename-Item 'C:\Program Files (x86)\Windows Kits\10\Lib' Lib-weg -ErrorAction Continue
           Rename-Item 'C:\Program Files (x86)\Windows Kits\10\Include' Include-weg -ErrorAction Continue
           Get-Command clang -All -ErrorAction SilentlyContinue | Format-List Source
+          curl.exe -fsSL -o "$env:RUNNER_TEMP\bt.exe" https://aka.ms/vs/17/release/vs_BuildTools.exe
+          $p = Start-Process "$env:RUNNER_TEMP\bt.exe" -Wait -PassThru -ArgumentList '--quiet --wait --norestart --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.Windows11SDK.22621'
+          "Vorbereitet $($p.ExitCode)"
           $t = Get-Date
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File target\paket\Tray\bauen.ps1 -Ziel "$env:RUNNER_TEMP\neu" -Fassung frisch
           "Code $LASTEXITCODE nach $((Get-Date) - $t)"
