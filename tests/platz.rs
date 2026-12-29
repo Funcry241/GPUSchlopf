@@ -247,7 +247,7 @@ fn dauerlast_und_wechsel_nach_300_s() {
     let mut b = Buch::open(&d).unwrap();
     let k = bereit(&mut b, 1);
     let mut cards = karten();
-    cards[1].temp = Some(69);
+    cards[1].temp = Some(60);
     let schritt = [12, GROSS, 92_000, 10_000, 0, 0, 0, 0];
     for t in (0..300_000).step_by(20_000) {
         let r = b.handle(1, schritt, &cards, t).unwrap();
@@ -260,7 +260,9 @@ fn dauerlast_und_wechsel_nach_300_s() {
     assert_eq!(ruf(&mut b, 1, 300_000, &schritt)[0], 3);
     cards[1].temp = Some(70);
     assert_eq!(b.handle(1, schritt, &cards, 300_000).unwrap()[0], 4);
-    cards[1].temp = Some(69);
+    cards[1].temp = Some(61);
+    assert_eq!(b.handle(1, schritt, &cards, 300_000).unwrap()[0], 3);
+    cards[1].temp = Some(60);
     assert_eq!(
         b.handle(1, schritt, &cards, 300_000).unwrap()[..2],
         [0, 20_000]
@@ -314,7 +316,9 @@ fn warm_sofort_wieder_nutzbar_bis_zu_hitze_oder_platzbedarf() {
     assert_eq!(ruf(&mut b, 1, 180_000, &kurz)[0], 3);
     cards[1].temp = Some(70);
     assert_eq!(b.handle(1, kurz, &cards, 180_000).unwrap()[0], 3);
-    cards[1].temp = Some(69);
+    cards[1].temp = Some(61);
+    assert_eq!(b.handle(1, kurz, &cards, 180_000).unwrap()[0], 3);
+    cards[1].temp = Some(60);
     assert_eq!(b.handle(1, kurz, &cards, 180_000).unwrap()[0], 0);
     ruf(&mut b, 1, 200_000, &[4]);
     assert_eq!(

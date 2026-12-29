@@ -48,12 +48,16 @@ fn sensorausfall_vor_startbestaetigung_erfordert_abschluss() {
     assert_eq!(measured(&mut b, START, &bad)[0], 4);
     // Ohne bestätigten Start schließt 25 das bewilligte Fenster nicht.
     assert_eq!(measured(&mut b, [25, 7, 9, 1, 0, 0, 0, 0], &bad)[0], 1);
-    // Auch mit gültigen Messwerten darf weder Schritt 1 noch Schritt 2 beginnen.
+    // Auch nach Rückkehr des Sensors bleibt die Störung sichtbar. Der Halt
+    // greift vor der Schrittprüfung und lässt nur noch den Abbruch zu.
+    assert_eq!(ask(&mut b).zustand, "fehler");
+    assert_eq!(op(&mut b, 111, START)[0], 4);
     for schritt in [1, 2] {
         let mut anfrage = STEP;
         anfrage[3] = schritt;
-        assert_eq!(op(&mut b, 111, anfrage)[0], 1);
+        assert_eq!(op(&mut b, 111, anfrage)[0], 4);
     }
+    assert_eq!(op(&mut b, 111, END)[0], 1);
     // 26 kann auch ohne Temperatur den Abbruch belegen.
     assert_eq!(measured(&mut b, [26, 7, 9, 0, 111, 0, 0, 0], &bad)[0], 0);
     let s = ask(&mut b);

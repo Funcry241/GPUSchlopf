@@ -1,0 +1,105 @@
+/// Zeitbuchproben ohne Betriebsdaten oder Grafikkarte.
+namespace gpuschlopf
+
+test "r24-Zeitbuch, Übertritt ins Zusatzbudget und Wiederanlauf" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/gpu")?
+        let alt = Budget.open("/gpu")?
+        defer alt.zu()
+        assert alt.book(91, 1000, 84_001, false)? == 85_001
+        assert alt.rest(91, 85_001, 96_000) == 95_999
+        assert alt.available(91, 85_001, 96_000, true) == 96_000
+        assert alt.reserve(91, 85_001, 96_000, true)? == 181_001
+        alt.sync()?
+        assert std.sys.Fs.read_text("/gpu/zeitbuch")? == "91 1000 85001\nT 91 85001 181001\n"
+
+        let b = Budget.open("/gpu")?
+        defer b.zu()
+        assert b.origin == 85_001
+        assert b.rest(91, 181_001, LIMIT) == 0
+        assert b.available(91, 181_001, LIMIT, true) == 179_999
+        assert b.allowed(91, 181_001, EXTRA, true)
+        assert !b.allowed(91, 181_001, EXTRA + 1, true)
+        assert b.reserve(91, 181_001, 179_999, true)? == 361_000
+        assert b.available(91, 361_000, LIMIT, true) == 0
+        assert b.warten_mit(91, 361_000, 1, true) == 240_000
+        assert b.warten(91, 361_000, 1) == 420_000
+        assert b.available(92, 361_000, 360_000, true) == LIMIT
+        assert !b.fits(92, std.u64.MAX, 1)
+    }
+}
+
+test "alte Sternbuchungen voll anrechnen, auch über 360 s" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/gpu")?
+        let text = ""
+        for i in 0u64..19 { text = "$text* 1 ${i * EXTRA} ${(i + 1) * EXTRA}\n" }
+        d_neu("/gpu/zeitbuch", text)?
+        let b = Budget.open("/gpu")?
+        defer b.zu()
+        assert b.elapsed_ms(1, 380_000, false) == 380_000
+        assert b.available(1, 380_000, LIMIT, true) == 0
+        assert b.warten_mit(1, 380_000, 1, true) == 240_000
+    }
+}
+
+test "Zeitnachtrag, abgerissener Eintrag und tatsächlich verbrauchte Zeit" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/gpu")?
+        d_neu("/gpu/zeitbuch", "1 1000 81000\r\n+ 1 101000\nT 1 101000 201000\nT 1 2")?
+        let b = Budget.open("/gpu")?
+        defer b.zu()
+        assert b.elapsed_ms(1, 151_000, true) == 150_000
+        assert b.elapsed_ms(1, 231_000, false) == 200_000
+        assert b.elapsed_ms(1, 231_000, true) == 230_000
+        assert b.elapsed_ms(1, 901_000, true) == FENSTER
+        assert b.elapsed_ms(2, 231_000, true) == 0
+        assert b.reserve(1, 201_000, 10, true)? == 201_010
+        let neu = Budget.open("/gpu")?
+        defer neu.zu()
+        assert neu.origin == 201_000
+    }
+}
+
+test "Überlänge, Überschneidung und Überschreitung der 360 s abweisen" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/gpu")?
+        for text in [
+            "T 1 0 180001\n", "* 1 0 20001\n", "T 1 10 10\n", "1 1 100\nT 1 50 200\n",
+            "1 1 100\n* 1 50 200\n", "1 0 180000\nT 1 180000 360000\nT 1 360000 360001\n",
+        ] {
+            d_neu("/gpu/zeitbuch", text)?
+            let abgelehnt = try {
+                let b = Budget.open("/gpu")?
+                b.zu()
+                false
+            } catch { Halt { .. } => true }
+            assert abgelehnt
+        }
+    }
+}
+
+test "Gleitende Summe gegen 10000 einzelne Intervallprüfungen" {
+    let h = Verlauf {}
+    let alle: Vec<(u64, u64)> = []
+    let seed = 19u64
+    let t = 0u64
+    for _i in 0..10_000 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1)
+        t = t + seed % 15_001
+        let d = (seed >> 32) % 45_000 + 1
+        let links = (t + d).saturating_sub(FENSTER)
+        let gesamt = 0u64
+        let i = alle.len()
+        while i > 0 && alle[i - 1].1 > links {
+            i = i - 1
+            gesamt = gesamt + (alle[i].1 - std.num.max(alle[i].0, links))
+        }
+        assert h.used(links) == gesamt
+        if gesamt + d <= 360_000 {
+            h.push(t, t + d)
+            alle.push((t, t + d))
+            t = t + d
+        }
+    }
+}
