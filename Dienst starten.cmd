@@ -1,5 +1,5 @@
 @echo off
-rem Ein Doppelklick richtet GpuSchlopf ein, aktualisiert und startet es.
+rem Ein Doppelklick baut GpuSchlopf fuer diesen Rechner, richtet es ein und startet es.
 setlocal
 set "SKRIPT=%~dp0Tray\einrichten.ps1"
 if exist "%SKRIPT%" goto los

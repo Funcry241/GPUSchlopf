@@ -43,24 +43,49 @@ jobs:
         run: |
           cargo build --locked --example pruefung || exit /b 1
           python -X utf8 tests/mock/windows.py
-      - name: Paket für Windows x64
+      - name: Quellen für die Einrichtung
         shell: pwsh
         run: |
-          cmd /d /c Tray\bauen.cmd target\release\gpuschlopf.exe target\paket "r24.$env:GITHUB_RUN_NUMBER"
+          cmd /d /c Tray\paket.cmd blood target\paket
           if ($LASTEXITCODE) { exit 1 }
           mkdir target\fertig | Out-Null
-          Compress-Archive target\paket\* target\fertig\GpuSchlopf-Windows-x64.zip
+          Compress-Archive target\paket\* target\fertig\GpuSchlopf-Quellen.zip
           Copy-Item Tray\einrichten.ps1 target\fertig
           Copy-Item "Dienst starten.cmd" target\fertig\GpuSchlopf-starten.cmd
-          llvm-readobj --coff-imports target\paket\gpuschlopf.exe target\paket\GpuSchlopf-Tray.exe | Select-String "Name: .*dll"
       - uses: actions/upload-artifact@v6
         with:
           name: fertig
           path: target/fertig
           retention-days: 7
 
-  # Nach grünen Tests auf main liegt das Paket als neueste Fassung bereit. Nur wenn sich
-  # am Programm etwas geändert hat, sonst lädt jeder Rechner dasselbe noch einmal.
+  # Vorübergehend: Rechner ohne jedes Bauwerkzeug.
+  frisch:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - shell: cmd
+        run: call Tray\paket.cmd blood target\paket
+      - shell: pwsh
+        run: |
+          Rename-Item 'C:\Program Files\LLVM' LLVM-weg
+          Rename-Item 'C:\Program Files\Microsoft Visual Studio' VS-weg
+          Rename-Item 'C:\ProgramData\Microsoft\VisualStudio\Packages\_Instances' _Instances-weg
+          Rename-Item 'C:\Program Files (x86)\Windows Kits\10\Lib' Lib-weg -ErrorAction Continue
+          Get-Command clang -All -ErrorAction SilentlyContinue | Format-List Source
+          $t = Get-Date
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File target\paket\Tray\bauen.ps1 -Ziel "$env:RUNNER_TEMP\neu" -Fassung frisch
+          "Code $LASTEXITCODE nach $((Get-Date) - $t)"
+          if ($LASTEXITCODE) { exit 1 }
+          Get-ChildItem "$env:RUNNER_TEMP\neu"
+          & "$env:RUNNER_TEMP\neu\gpuschlopf.exe" --revision
+          if ($LASTEXITCODE -ne 24) { exit 1 }
+          exit 0
+
+  # Nach grünen Tests auf main liegen die geprüften Quellen als neueste Fassung bereit, gebaut wird beim Benutzer. Nur wenn sich
+  # am Programm etwas geändert hat, sonst baut jeder Rechner dasselbe noch einmal.
   bereitstellen:
     needs: windows
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -76,7 +101,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Paket veröffentlichen
+      - name: Quellen veröffentlichen
         run: |
           set -euo pipefail
           alt=$(git tag --list 'r24.*' --sort=-v:refname | head -n 1)
@@ -86,6 +111,6 @@ jobs:
           fi
           gh run download "$GITHUB_RUN_ID" -n fertig -D fertig
           cd fertig
-          printf 'Fertiges Programm für Windows x64, gebaut aus %s.\n\n`GpuSchlopf-starten.cmd` herunterladen und doppelt anklicken. Das genügt auch für spätere Fassungen.\n\n' "$GITHUB_SHA" > ../hinweise.md
+          printf 'Geprüfte Quellen aus %s. `GpuSchlopf-starten.cmd` herunterladen und doppelt anklicken. Das baut das Programm auf dem eigenen Rechner für dessen Prozessor und genügt auch für spätere Fassungen.\n\n' "$GITHUB_SHA" > ../hinweise.md
           sha256sum * | sed 's/^/    /' >> ../hinweise.md
           gh release create "$FASSUNG" * --latest --target "$GITHUB_SHA" --title "GpuSchlopf $FASSUNG" --notes-file ../hinweise.md

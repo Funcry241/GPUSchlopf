@@ -1,6 +1,6 @@
-﻿# Richtet GpuSchlopf ein, hält es aktuell und startet es. Ohne Blood, LLVM oder
-# Build Tools, das Programm kommt fertig gebaut und geprüft von GitHub.
-# -Anmeldung: still beim Windows-Start. -Paket und -Fassung: lokales Paket statt Download.
+﻿# Richtet GpuSchlopf ein, hält es aktuell und startet es. Von GitHub kommen
+# nur die geprüften Quellen, bauen.ps1 übersetzt sie hier für diesen Prozessor.
+# -Anmeldung: still beim Windows-Start. -Paket und -Fassung: lokale Quellen statt Download.
 param([switch]$Anmeldung, [string]$Paket, [string]$Fassung)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -8,7 +8,7 @@ $ProgressPreference = 'SilentlyContinue'
 if (-not $env:LOCALAPPDATA) { throw 'Benutzerverzeichnis fehlt' }
 $ziel = Join-Path $env:LOCALAPPDATA 'Programs\GpuSchlopf'
 $vorher = Join-Path $ziel 'vorher'
-$dateien = 'gpuschlopf.exe', 'GpuSchlopf-Tray.exe', 'einrichten.ps1', 'vcruntime140.dll', 'VERSION'
+$dateien = 'gpuschlopf.exe', 'GpuSchlopf-Tray.exe', 'einrichten.ps1', 'vcruntime140.dll', 'VERSION', 'PROZESSOR'
 $tray = Join-Path $ziel 'GpuSchlopf-Tray.exe'
 $dienst = Join-Path $ziel 'gpuschlopf.exe'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
@@ -19,22 +19,39 @@ function Lesen($pfad) { if (Test-Path -LiteralPath $pfad) { (Get-Content -Litera
 function Neueste {
     if ($Paket) { return @{ Name = $Fassung; Zip = (Resolve-Path -LiteralPath $Paket).Path } }
     $r = Invoke-RestMethod 'https://api.github.com/repos/Funcry241/GpuSchlopf/releases/latest' -TimeoutSec 10 -UserAgent 'GpuSchlopf-Einrichten'
-    $a = $r.assets | Where-Object { $_.name -eq 'GpuSchlopf-Windows-x64.zip' } | Select-Object -First 1
-    if (-not $a) { throw 'Auf GitHub liegt noch kein fertiges Programm.' }
+    $a = $r.assets | Where-Object { $_.name -eq 'GpuSchlopf-Quellen.zip' } | Select-Object -First 1
+    if (-not $a) { throw 'Auf GitHub liegt noch keine passende Fassung.' }
     @{ Name = $r.tag_name; Url = $a.browser_download_url; Summe = $a.digest }
 }
 
-function Entpacken($neu, $ordner) {
+function Prozessor { "$((Get-CimInstance Win32_Processor | Select-Object -First 1).Name)".Trim() }
+
+# Quellen holen, prüfen und hier bauen. $null, wenn dafür erst eine Erlaubnis nötig ist.
+function Bauen($neu, $ordner) {
     $zip = $neu.Zip
     if (-not $zip) {
-        $zip = Join-Path $ordner 'paket.zip'
+        $zip = Join-Path $ordner 'quellen.zip'
         Invoke-WebRequest $neu.Url -OutFile $zip -TimeoutSec 120 -UseBasicParsing -UserAgent 'GpuSchlopf-Einrichten'
         if ("$($neu.Summe)" -ne 'sha256:' + (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash) { throw 'Der Download ist unvollständig oder verändert.' }
     }
-    Expand-Archive -LiteralPath $zip -DestinationPath "$ordner\neu"
-    foreach ($d in $dateien[0..3]) { if (-not (Test-Path -LiteralPath "$ordner\neu\$d")) { throw "Im Paket fehlt $d" } }
+    Expand-Archive -LiteralPath $zip -DestinationPath "$ordner\quellen"
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$ordner\quellen\Tray\bauen.ps1", '-Ziel', "$ordner\neu", '-Fassung', $neu.Name)
+    if ($Anmeldung) { $a += '-Still' }
+    & powershell.exe @a | Out-Host
+    if ($LASTEXITCODE -eq 5) { return $null }
+    foreach ($d in $dateien[0..2]) { if ($LASTEXITCODE -or -not (Test-Path -LiteralPath "$ordner\neu\$d")) {
+        Merken $neu
+        throw "Die Fassung $($neu.Name) ließ sich nicht bauen."
+    } }
     Set-Content -LiteralPath "$ordner\neu\VERSION" $neu.Name -Encoding ASCII
+    Set-Content -LiteralPath "$ordner\neu\PROZESSOR" (Prozessor) -Encoding UTF8
     "$ordner\neu"
+}
+
+# Beim Windows-Start nicht noch einmal versuchen. Ein Doppelklick versucht es immer.
+function Merken($neu) {
+    New-Item -ItemType Directory -Force -Path $ziel | Out-Null
+    Set-Content -LiteralPath $merk $neu.Name -Encoding ASCII
 }
 
 # Konsolendienst, bisheriger Tray und eigene Fassung, egal aus welchem Ordner.
@@ -79,14 +96,14 @@ function Bereit {
 }
 
 function Einrichten($neu, $ordner) {
-    $quelle = Entpacken $neu $ordner
+    $quelle = Bauen $neu $ordner
+    if (-not $quelle) { return }
     if (Laufende) { Write-Host 'Bisherigen Dienst ablösen ...' }
     $gesagt = $false
     while ($stand = Abloesen "$quelle\gpuschlopf.exe") {
         if ($stand -eq 11) { throw 'Der bisherige Dienst lässt sich nicht beenden. Läuft er als Administrator?' }
         if ($stand -ne 10) {
-            New-Item -ItemType Directory -Force -Path $ziel | Out-Null
-            Set-Content -LiteralPath $merk $neu.Name -Encoding ASCII
+            Merken $neu
             throw "Die Fassung $($neu.Name) startet hier nicht. Der bisherige Dienst läuft weiter."
         }
         if ($Anmeldung) { return }
@@ -104,7 +121,7 @@ function Einrichten($neu, $ordner) {
     }
     if (Abloesen "$vorher\gpuschlopf.exe") { throw 'Der Dienst meldet sich nicht. Das Symbol neben der Uhr zeigt den Grund.' }
     Kopieren $vorher $ziel
-    Set-Content -LiteralPath $merk $neu.Name -Encoding ASCII
+    Merken $neu
     Starten
     throw "Die Fassung $($neu.Name) startet hier nicht. Die vorherige läuft wieder."
 }
@@ -123,7 +140,16 @@ try {
     if (-not $da) { Write-Host 'GpuSchlopf wird eingerichtet ...' }
     $neu = $null
     try { $neu = Neueste } catch { if (-not $da) { throw }; Write-Host 'Keine Verbindung zu GitHub, die vorhandene Fassung startet.' }
-    if ($neu -and $neu.Name -ne (Lesen "$ziel\VERSION") -and $neu.Name -ne (Lesen $merk)) { Einrichten $neu $ordner }
+    # Auch nach einem Wechsel des Prozessors neu bauen, der alte Bau läuft dort womöglich nicht.
+    $passt = $neu -and $neu.Name -eq (Lesen "$ziel\VERSION") -and (Prozessor) -eq (Lesen "$ziel\PROZESSOR")
+    if ($neu -and -not $passt -and -not ($Anmeldung -and $neu.Name -eq (Lesen $merk))) {
+        if ($Anmeldung -and $da) {
+            # Erst die vorhandene Fassung, der Bau läuft nebenher und mit niedrigem Vorrang.
+            if (-not (Laufende)) { Starten }
+            (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
+        }
+        Einrichten $neu $ordner
+    }
     elseif (Laufende) { Write-Host 'GpuSchlopf läuft und ist aktuell.' }
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red

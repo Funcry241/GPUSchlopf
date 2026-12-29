@@ -10,12 +10,12 @@ Ein Linksklick zeigt die letzte Messung. **Jetzt prüfen** fordert eine frische 
 
 ## Aktualisierung
 
-Beim Start ruft die Oberfläche einmal `einrichten.ps1` auf und beendet sich. Das Skript fragt GitHub nach der neuesten Fassung und startet danach die Oberfläche mit `--gestartet`. Ohne Netz startet die vorhandene Fassung nach höchstens zehn Sekunden. Meldet sich eine neue Fassung nicht, kommt die vorherige aus dem Ordner `vorher` zurück. Läuft das neue Programm gar nicht, bleibt der bisherige Dienst unberührt. Die Datei `gesperrt` merkt sich, welche Fassung hier nicht startet.
+Beim Start ruft die Oberfläche einmal `einrichten.ps1` auf und beendet sich. Das Skript fragt GitHub nach der neuesten Fassung und startet die Oberfläche mit `--gestartet`. Eine neue Fassung wird nebenher mit niedrigem Vorrang gebaut und danach übernommen. Ohne Netz bleibt es nach höchstens zehn Sekunden bei der vorhandenen Fassung. Meldet sich eine neue Fassung nicht, kommt die vorherige aus dem Ordner `vorher` zurück. Läuft das neue Programm gar nicht, bleibt der bisherige Dienst unberührt. Die Datei `gesperrt` merkt sich, welche Fassung hier nicht startet.
 
 `gpuschlopf.exe --abloesen PID` beendet einen laufenden Dienst nur im Leerlauf. Dafür hält das Programm ihn kurz an, liest Bücher und Lagebild und lässt ihn sofort weiterlaufen, wenn etwas belegt ist. Eine Zusage steht im Buch, bevor ihre Antwort hinausgeht, deshalb kann dazwischen keine verloren gehen. Rückgabe: 0 beendet, 10 belegt, 11 kein Zugriff. Das funktioniert auch bei einem Dienst ab r12, der den Befehl selbst nicht kennt. Wartende Anfragen ohne Zusage verlieren ihre Leitung wie bei einem Neustart.
 
 ## Prüfen und bauen
 
-`bauen.cmd DIENST_EXE ZIELORDNER FASSUNG` erzeugt das Paket. Nötig sind LLVM und das Windows SDK. Die Windows-CI prüft damit Meldungen, Beenden, Ablösung, Aktualisierung, Rückfall und den Start aus dem Autostart mit simulierten Karten. `python3 check_pref.py` prüft die Autostartregeln unter Linux mit GCC. Für ein Neuzeichnen der Symbole mit Inkscape und ImageMagick 7 `bash icons.sh` verwenden.
+`paket.cmd BLOOD_ORDNER ZIELORDNER` stellt die Quellen für ein Release zusammen, `bauen.ps1 -Ziel ORDNER` daraus baut Dienst und Oberfläche für den eigenen Prozessor. Benötigt werden Blood 0.0.26, Clang ab 16, die C++-Bibliotheken und das Windows SDK. Was fehlt, holt das Skript selbst. Die Windows-CI prüft damit Meldungen, Beenden, Ablösung, Aktualisierung, Rückfall und den Start aus dem Autostart mit simulierten Karten. `python3 check_pref.py` prüft die Autostartregeln unter Linux mit GCC. Für ein Neuzeichnen der Symbole mit Inkscape und ImageMagick 7 `bash icons.sh` verwenden.
 
-Eine echte Windows-Anmeldung und echte Karten sind noch nicht geprüft. Die Programme sind nicht signiert.
+Eine echte Windows-Anmeldung und echte Karten sind noch nicht geprüft.

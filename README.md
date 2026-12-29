@@ -8,13 +8,15 @@ Der [Blood-Dienst](blood/README.md) übernimmt die Regeln der lokalen Stände r2
 
 ## Einrichten und starten
 
-`Dienst starten.cmd` doppelt anklicken. Ohne geklontes Repository genügt [GpuSchlopf-starten.cmd](https://github.com/Funcry241/GpuSchlopf/releases/latest/download/GpuSchlopf-starten.cmd). Blood, LLVM, Build Tools und Rust sind dafür nicht nötig.
+`Dienst starten.cmd` doppelt anklicken. Ohne geklontes Repository genügt [GpuSchlopf-starten.cmd](https://github.com/Funcry241/GpuSchlopf/releases/latest/download/GpuSchlopf-starten.cmd). Mehr ist nicht nötig.
 
-Der Doppelklick lädt das fertige Programm von GitHub nach `%LOCALAPPDATA%\Programs\GpuSchlopf` und prüft die Summe. Er löst einen laufenden Konsolendienst oder den bisherigen Tray ab, sobald kein Modell mehr eine Zusage oder einen Platz hält. Der alte Dienst steht während dieser Prüfung still, damit dazwischen keine neue Zusage entsteht. Danach erscheint die [Krake neben der Uhr](Tray/README.md). Sie startet mit Windows und sieht dabei einmal nach einer neuen Fassung. Aktualisierungen kommen nur nach grünen Tests auf main.
+Der Doppelklick lädt die geprüften Quellen von GitHub und baut Dienst und Oberfläche auf dem eigenen Rechner, mit allen Befehlssätzen des dort verbauten Prozessors (`BLOOD_CPU=native`), höchster Optimierungsstufe und Optimierung über das ganze Programm hinweg. GitHub enthält kein fertiges Programm. Fehlen Blood oder die Bauwerkzeuge von Microsoft, holt er sie einmalig selbst. Für die Werkzeuge fragt Windows nach der Erlaubnis. Nach einem Prozessorwechsel wird neu gebaut.
+
+Das Ergebnis liegt unter `%LOCALAPPDATA%\Programs\GpuSchlopf`. Die Einrichtung löst einen laufenden Konsolendienst oder den bisherigen Tray ab, sobald kein Modell mehr eine Zusage oder einen Platz hält. Der alte Dienst steht während dieser Prüfung still, damit dazwischen keine neue Zusage entsteht. Danach erscheint die [Krake neben der Uhr](Tray/README.md). Sie startet mit Windows und sieht dabei einmal nach einer neuen Fassung. Aktualisierungen kommen nur nach grünen Tests auf main.
 
 ## Wechsel und Rückkehr
 
-r24 liest alte Buchungen und die neuen T-Einträge aus r22 bis r24. Nach einer T-Buchung kann r21 das Zeitbuch unter `%LOCALAPPDATA%\.gpuschlopf` nicht mehr öffnen. Den alten Konsolendienst und den Tray mit r21 danach nicht mehr starten. Meldet sich eine neue Fassung nicht, stellt die Einrichtung das vorherige Paket wieder her, dort ist es frühestens r24. Im Betriebsverzeichnis keine Einzeldateien löschen oder zurücksetzen. Ein alter Sicherungsstand kann neuere Zusagen verlieren.
+r24 liest alte Buchungen und die neuen T-Einträge aus r22 bis r24. Nach einer T-Buchung kann r21 das Zeitbuch unter `%LOCALAPPDATA%\.gpuschlopf` nicht mehr öffnen. Den alten Konsolendienst und den Tray mit r21 danach nicht mehr starten. Meldet sich eine neue Fassung nicht, stellt die Einrichtung den vorherigen Bau wieder her, dort ist es frühestens r24. Im Betriebsverzeichnis keine Einzeldateien löschen oder zurücksetzen. Ein alter Sicherungsstand kann neuere Zusagen verlieren.
 
 Der [Prüfstand für TENTAKEL](tests/blood/README.md) untersucht verspätete Antworten, Neustarts und Konkurrenz. Die Tests verwenden simulierte Karten. Vor dem Einsatz sind echte GPU-Arbeit, Ollama und Dauerbetrieb auf dem Zielrechner zu prüfen.
 
@@ -62,7 +64,7 @@ git pull --ff-only
 ~~~
 
 GitHub führt die Prüfung in einem temporären Verzeichnis aus und stellt nach
-grünen Tests auf main das fertige Paket als Release bereit.
+grünen Tests auf main die Quellen als Release bereit.
 
 **Enter** fragt erneut ab. **q** oder das Ende der Eingabe schließt den
 Treiberzugang und beendet den Prozess. Ein Snapshot unter 250 ms kann mehrere

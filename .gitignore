@@ -40,3 +40,4 @@ rustc-ice-*.txt
 /Tray/build/
 /Tray/icons/*.png
 /Tray/icons/*.svg
+__pycache__/
