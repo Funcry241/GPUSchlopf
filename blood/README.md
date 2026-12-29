@@ -16,6 +16,8 @@ Vergabe, Zeitbudget, Reihenfolge, TENTAKEL, Prozessüberwachung, Steuerleitung, 
 
 ## Bauen unter Windows x64
 
+Nur für Änderungen am Programm. Zum Benutzen genügt `Dienst starten.cmd`, siehe [README](../README.md#einrichten-und-starten).
+
 1. Visual Studio Build Tools mit C++ und Windows SDK sowie LLVM ab Version 16 installieren. `clang` und `lld-link` müssen im Suchpfad stehen.
 2. In PowerShell Blood in genau dieser Version einrichten:
 
@@ -24,7 +26,7 @@ curl.exe -fsSL -o install.ps1 https://raw.githubusercontent.com/anomalyco/blood/
 .\install.ps1 -Version 0.0.26 -ExpectedSha256 99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb
 ~~~
 
-3. `%LOCALAPPDATA%\Programs\Blood\bin` in den Suchpfad aufnehmen und `Dienst starten.cmd` öffnen.
+3. `%LOCALAPPDATA%\Programs\Blood\bin` in den Suchpfad aufnehmen und `tools.cmd` ausführen. Das Programm liegt danach unter `target\release`.
 
 Rust ist für den Dienst nicht nötig, nur für die Tests und für Projekte, die die Bibliothek in `src/` einbinden.
 

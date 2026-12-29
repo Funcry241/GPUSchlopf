@@ -1,6 +1,6 @@
-# GpuSchlopf Tray 1.0 für Windows x64
+# Krake neben der Uhr
 
-Die [Bedienanleitung](START.txt) gehört zum privaten Paket. Der Quellstand enthält keine ausführbare Datei. Die Tray-Version startet einen eigenen Hintergrundprozess mit der Dienstlogik von r21 und der Schnittstelle TENTAKEL 1.1.0. Vor dem Wechsel alle Aufträge und Modellprozesse abschließen und den alten Konsolendienst beenden. Nur `GPUSchlopf-Tray.exe` aus einem dauerhaften Ordner starten.
+Die Oberfläche startet `gpuschlopf.exe --host` aus demselben Ordner als Hintergrundprozess und zeigt dessen Stand. Einrichten und Aktualisieren übernimmt `Dienst starten.cmd`, siehe [README](../README.md#einrichten-und-starten). Die [Bedienung](START.txt) ist getrennt beschrieben.
 
 ## Anmeldung und Bedienung
 
@@ -8,20 +8,14 @@ Beim ersten Dienststatus richtet die Oberfläche den Autostart unter `HKCU\Softw
 
 Ein Linksklick zeigt die letzte Messung. **Jetzt prüfen** fordert eine frische Statusauskunft an. Die fünf Farben gelten dienstweit. Das Menü verweigert das Beenden, solange Arbeit, Plätze oder Antworten offen sind. Die Oberfläche erzeugt keine periodischen GPU-Abfragen.
 
+## Aktualisierung
+
+Beim Start ruft die Oberfläche einmal `einrichten.ps1` auf und beendet sich. Das Skript fragt GitHub nach der neuesten Fassung und startet danach die Oberfläche mit `--gestartet`. Ohne Netz startet die vorhandene Fassung nach höchstens zehn Sekunden. Meldet sich eine neue Fassung nicht, kommt die vorherige aus dem Ordner `vorher` zurück. Die Datei `gesperrt` merkt sich, welche Fassung hier nicht startet.
+
+Ein laufender Dienst wird nur abgelöst, wenn `gpuschlopf.exe --belegt` 0 liefert. Der Aufruf liest die Bücher und das Lagebild und funktioniert auch bei einem Dienst ab r12.
+
 ## Prüfen und bauen
 
-Unter Linux mit Python 3, GCC, MinGW-w64 und Rust Stable im Stammverzeichnis des Repositorys ausführen. Die fünf ICO-Dateien sind bereits vorhanden. Für ein Neuzeichnen mit Inkscape und ImageMagick 7 im Ordner Tray optional `bash icons.sh` verwenden.
+`bauen.cmd DIENST_EXE ZIELORDNER FASSUNG` erzeugt das Paket. Nötig sind LLVM und das Windows SDK. Die Windows-CI prüft damit Meldungen, Beenden, Ablösung, Aktualisierung, Rückfall und den Start aus dem Autostart mit simulierten Karten. `python3 check_pref.py` prüft die Autostartregeln unter Linux mit GCC. Für ein Neuzeichnen der Symbole mit Inkscape und ImageMagick 7 `bash icons.sh` verwenden.
 
-```sh
-rustup target add x86_64-pc-windows-gnu
-git worktree add ../gpuschlopf-r21 9cf7da2
-(cd ../gpuschlopf-r21 && cargo fetch --locked)
-cd Tray
-python3 check_pref.py
-python3 build.py ../../gpuschlopf-r21 test
-python3 build.py ../../gpuschlopf-r21
-```
-
-Der letzte Befehl erzeugt `Tray/GPUSchlopf-Tray.exe`. Falls die Distribution den Präprozessor mit Suffix installiert, vor dem Build `export WINDCPP=x86_64-w64-mingw32-cpp-posix` setzen.
-
-Das Skript prüft die r21-Quellen gegen `r21.sha256`. Es ergänzt Meldepunkte und die Abschaltsperre ausschließlich in einer Arbeitskopie unter `Tray/build`. Diese Quellen liegen seit dem Wechsel des Dienstes zu Blood nicht mehr im Stammverzeichnis. Der Bau verwendet deshalb einen Checkout von 9cf7da2. Die Konsolenversion entsteht mit `tools.cmd` aus `blood/`. Die Autostartprüfung verwendet eine simulierte Registrierung. Für die Abnahme auf Windows die erste Anmeldung, das Abschalten und eine weitere Anmeldung mit ausgeschaltetem Autostart prüfen.
+Eine echte Windows-Anmeldung und echte Karten sind noch nicht geprüft. Die Programme sind nicht signiert.

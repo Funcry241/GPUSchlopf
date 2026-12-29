@@ -1,30 +1,32 @@
 # GpuSchlopf r21
 
-Der Dienst, die Anzeige und die Statusabfragen sind in Blood geschrieben. Aufbau, Einrichtung und Prüfung stehen in [blood/README.md](blood/README.md). Rust-Projekte binden weiterhin die Bibliothek aus `src/` ein, Schnittstelle und Datenbestand sind unverändert. Der fertige Tray enthält bis zu einem Neubau noch den Rust-Dienst aus r21.
+Der Dienst, die Anzeige und die Statusabfragen sind in Blood geschrieben. Aufbau, Einrichtung und Prüfung stehen in [blood/README.md](blood/README.md). Rust-Projekte binden weiterhin die Bibliothek aus `src/` ein, Schnittstelle und Datenbestand sind unverändert.
 
-[Tray 1.0 für Windows x64](Tray/README.md) startet GpuSchlopf ohne Konsolenfenster. Nach dem ersten Dienststatus ist der Autostart für das eigene Windows-Konto standardmäßig aktiv. Über **Einstellungen → Mit Windows starten** lässt er sich dauerhaft ausschalten. Der bisherige Konsolenstart bleibt separat verfügbar.
+## Einrichten und starten
 
-[TENTAKEL 1.1](TENTAKEL.md) ergänzt Transport 5 um eine reine Statusleitung. Die bisherigen Wege 3 und 4 bleiben erhalten. Die r21-Konsolenversion bestand den Windows-Selbsttest und meldete auf dem Zielrechner eine betriebsbereite GPU. Die Tray-Anzeige, die Anmeldung mit Autostart und die echte Modellberechnung bleiben auf Windows zu prüfen.
+`Dienst starten.cmd` doppelt anklicken. Ohne geklontes Repository genügt [GpuSchlopf-starten.cmd](https://github.com/Funcry241/GpuSchlopf/releases/latest/download/GpuSchlopf-starten.cmd). Blood, LLVM, Build Tools und Rust sind dafür nicht nötig.
 
-r21 ist der eingefrorene Quellstand für TENTAKEL 1.1.0. Der Vertrag in TENTAKEL.md, die Beispielantworten und die Tests bilden die Referenz. Änderungen am Dienst erfordern einen neuen, getrennt geprüften Stand. Keine automatische Aktualisierung. Bei einem Wechsel den alten Ordner getrennt behalten und die gemeinsamen Betriebsdaten im Stillstand sichern. Vor der produktiven Nutzung müssen echte GPU-Arbeit einschließlich Fehlerbehandlung und Konkurrenz auf dem Zielrechner geprüft sein.
+Der Doppelklick lädt das fertige Programm von GitHub nach `%LOCALAPPDATA%\Programs\GpuSchlopf` und prüft die Summe. Er löst einen laufenden Konsolendienst oder den bisherigen Tray ab, sobald kein Modell mehr eine Zusage oder einen Platz hält. Danach erscheint die [Krake neben der Uhr](Tray/README.md). Sie startet mit Windows und sieht dabei einmal nach einer neuen Fassung. Die Betriebsdaten unter `%LOCALAPPDATA%\.gpuschlopf` bleiben unverändert.
+
+[TENTAKEL 1.1](TENTAKEL.md) ergänzt Transport 5 um eine reine Statusleitung. Die bisherigen Wege 3 und 4 bleiben erhalten. Die r21-Konsolenversion bestand den Windows-Selbsttest und meldete auf dem Zielrechner eine betriebsbereite GPU. Die Anmeldung mit Autostart und die echte Modellberechnung bleiben auf dem Zielrechner zu prüfen.
+
+r21 ist der eingefrorene Quellstand für TENTAKEL 1.1.0. Der Vertrag in TENTAKEL.md, die Beispielantworten und die Tests bilden die Referenz. Änderungen am Dienst erfordern einen neuen, getrennt geprüften Stand. Aktualisierungen kommen nur nach grünen Tests auf main. Meldet sich eine neue Fassung nicht, stellt die Einrichtung die vorherige wieder her. Vor der produktiven Nutzung müssen echte GPU-Arbeit einschließlich Fehlerbehandlung und Konkurrenz auf dem Zielrechner geprüft sein.
 
 Seit r19 schreibt GpuSchlopf pro vollständig gemeldetem Schritt einen dauerhaften Eintrag ins TENTAKEL-Auftragsbuch. Die Zeit- und Platzbuchung bleibt getrennt. Siehe TENTAKEL.md für das Wiederanlaufverhalten.
 
-Der [optionale Prüfstand für TENTAKEL](tests/blood/README.md) untersucht verspätete Antworten, Neustarts und konkurrierende Rechenfenster. Der Dienst und sein regulärer Build benötigen kein Blood.
+Der [optionale Prüfstand für TENTAKEL](tests/blood/README.md) untersucht verspätete Antworten, Neustarts und konkurrierende Rechenfenster.
 
 Der historische Papierlauf für PR 799 ist keine aktuelle Einbauanweisung. Kein Start von DepotSchlopf für die Schnittstellenprüfung erforderlich.
 
 ## Kartenbilanz ab r14
 
-Bei laufendem Dienst in einer zweiten Konsole einmal ausführen.
-
-    .\target\release\gpuschlopf.exe --bilanz
+Bei laufendem Dienst `Bilanz anzeigen.cmd` öffnen.
 
 Je PCI-Karte erscheinen die mittlere Last der bisherigen gültigen Stichproben, Anzahl der Werte, Rechenzusagen, Wechsel der Modellkennung und die zugesagte Zusatzzeit. Ohne neue Arbeit entsteht kein Messtakt. Der Mittelwert beschreibt die erfassten Zeitpunkte. Die tatsächliche Ladezeit kann nur das Modellprojekt liefern.
 
 Der [Vertrag für r14](DIENST.md#r14) beschreibt die Reihenfolge bei Konkurrenz und die Wiederaufnahme nach einem Windows-Neustart. Vor dem Update laufende Modellprozesse regulär beenden. Die alte Leitung bleibt verwendbar. Für getrennte Wartende die neue Leitung mit stabilen Kennungen verwenden.
 
-## Lokaler GPU-Dienst
+## Selbst bauen
 
 Im geklonten Repository unter Windows mit eingerichtetem [Blood](blood/README.md) einmal lokal bauen und prüfen. Die Probe braucht zusätzlich Rust Stable.
 
@@ -39,7 +41,7 @@ Die Probe startet eigene kurzlebige Testprozesse mit getrenntem Speicherbuch. Si
 .\target\release\gpuschlopf.exe --dienst
 ~~~
 
-Der Benutzerprozess bleibt bis Strg+C aktiv. Keine Installation oder automatische Anmeldung. Ein Projekt kann ihn auch selbst starten, die Rückgabewerte stehen in [DIENST.md](DIENST.md). [Schnittstelle und Modellbudget](DIENST.md). Projekte können die Bibliothek über einen lokalen Cargo-Pfad einbinden. Der Dienst arbeitet nur für verbundene Projekte. Bestehende GPU-Anwendungen laufen unverändert weiter.
+Der Benutzerprozess bleibt bis Strg+C aktiv. Ein Projekt kann ihn auch selbst starten, die Rückgabewerte stehen in [DIENST.md](DIENST.md). [Schnittstelle und Modellbudget](DIENST.md). Projekte können die Bibliothek über einen lokalen Cargo-Pfad einbinden. Der Dienst arbeitet nur für verbundene Projekte. Bestehende GPU-Anwendungen laufen unverändert weiter.
 
 ## Diagnose ohne Dienst
 
@@ -57,8 +59,8 @@ git pull --ff-only
 .\target\release\gpuschlopf.exe
 ~~~
 
-GitHub führt die Prüfung in einem temporären Verzeichnis aus und
-veröffentlicht keine Binärpakete.
+GitHub führt die Prüfung in einem temporären Verzeichnis aus und stellt nach
+grünen Tests auf main das fertige Paket als Release bereit.
 
 **Enter** fragt erneut ab. **q** oder das Ende der Eingabe schließt den
 Treiberzugang und beendet den Prozess. Ein Snapshot unter 250 ms kann mehrere
