@@ -99,8 +99,9 @@ die eigentliche Auftragsausführung sind noch offen.
 
 [Projektkodex](KODEX.md)
 
-Für den simulierten Windows-Test zeigt `ProgramFiles` nur für die gestarteten
-Testprozesse auf ein Verzeichnis mit einer Ersatzbibliothek für NVML.
+Für den simulierten Windows-Test liest eine Testkopie der Quellen den Ordner
+der NVML-Ersatzbibliothek aus einer eigenen Umgebungsvariable. Der reguläre
+Bau bleibt unverändert.
 
 ## DepotSchlopf und Ollama ab r12
 

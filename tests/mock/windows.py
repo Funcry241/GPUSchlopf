@@ -1,20 +1,30 @@
-"""Isolierte Windows-Prüfung der echten Programmdatei mit einer Ersatzbibliothek für NVML."""
+"""Isolierte Windows-Prüfung des Programms mit einer Ersatzbibliothek für NVML."""
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import tempfile
 
 root = Path.cwd()
-exe = root / "target/release/gpuschlopf.exe"
+exe = root / "target/mock/gpuschlopf.exe"
 
 with tempfile.TemporaryDirectory() as tmp:
     dll = Path(tmp).resolve() / "NVIDIA Corporation/NVSMI/nvml.dll"
     dll.parent.mkdir(parents=True)
     subprocess.run(["rustc", "--edition", "2021", "--crate-type", "cdylib", "-O",
                     "tests/mock/nvml.rs", "-o", dll], check=True)
-    # Der Suchpfad des Treibers gilt nur für die hier gestarteten Prozesse.
-    env = {k: v for k, v in os.environ.items() if k.lower() != "programfiles"}
-    env["ProgramFiles"] = str(dll.parents[2])
+    # Windows setzt ProgramFiles in jedem Prozess selbst. Nur diese Testkopie
+    # liest den Ordner aus einer anderen Variable, der reguläre Bau bleibt unverändert.
+    quelle = Path(tmp) / "blood"
+    shutil.copytree(root / "blood", quelle)
+    karten = quelle / "karten.blood"
+    text = karten.read_text(encoding="utf-8")
+    if text.count('"ProgramFiles"') != 1:
+        raise RuntimeError("Treiberpfad geändert")
+    karten.write_text(text.replace('"ProgramFiles"', '"GPUSCHLOPF_TEST_ROOT"'), encoding="utf-8", newline="\n")
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["cmd", "/d", "/c", "blood", "build", "gpuschlopf.main", "-o", exe], cwd=quelle, check=True)
+    env = dict(os.environ, GPUSCHLOPF_TEST_ROOT=str(dll.parents[2]))
     result = subprocess.run([exe], env=env, input="reserviere A 01 6000\nfrei A\nq\n".encode(),
                             stdout=subprocess.PIPE, timeout=30)
     text = result.stdout.decode("utf-8")
