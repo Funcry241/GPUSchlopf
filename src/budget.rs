@@ -1,6 +1,6 @@
 use super::*;
 use std::collections::HashMap;
-use std::io::BufRead;
+use std::io::{BufRead, Seek, SeekFrom};
 const WINDOW: u64 = 600_000;
 pub const LIMIT: u64 = 180_000;
 pub const EXTRA: u64 = 20_000;
@@ -37,16 +37,56 @@ impl History {
         p + (e - s) - before - left.saturating_sub(a)
     }
 }
+/// Ein Schreiber unter der Instanzsperre. Ein Nullrest ohne Zeilenumbruch
+/// ist auch für r17 ein unvollständiges Ende. Keine gepufferten Quittungen.
+struct Zeitbuch {
+    datei: File,
+    ende: u64,
+    frei: usize,
+}
+impl Zeitbuch {
+    fn schreiben(&mut self, data: &[u8]) -> io::Result<()> {
+        const BLOCK: usize = 16384;
+        if data.len() > self.frei {
+            // Einmal die ganze folgende Fläche beschreiben. Die häufigen
+            // kleinen Einträge ändern danach weder Dateilänge noch Belegung.
+            self.datei.write_all(&[0; BLOCK])?;
+            self.datei.seek(SeekFrom::Start(self.ende))?;
+            self.frei = BLOCK;
+        }
+        self.datei.write_all(data)?;
+        self.ende += data.len() as u64;
+        self.frei -= data.len();
+        Ok(())
+    }
+}
+impl Drop for Zeitbuch {
+    fn drop(&mut self) {
+        if self.frei != 0 {
+            // Bei Abbruch oder gesperrtem Dateiende räumt der nächste Start auf.
+            let _ = self.datei.set_len(self.ende);
+        }
+    }
+}
+
 pub struct Budget {
     history: HashMap<u64, History>,
-    log: File,
+    log: Zeitbuch,
     kurz: Option<(u64, u64, u64)>,
     pub origin: u64,
 }
 impl Budget {
     pub fn open(dir: &Path) -> io::Result<Self> {
         let path = dir.join("zeitbuch");
-        let log = File::options().create(true).append(true).open(&path)?;
+        let log = Zeitbuch {
+            datei: File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&path)?,
+            ende: 0,
+            frei: 0,
+        };
         let mut b = Self {
             history: HashMap::new(),
             log,
@@ -112,6 +152,8 @@ impl Budget {
             let h = b.history.entry(model).or_default();
             h.push(start, end);
         }
+        b.log.datei.seek(SeekFrom::Start(complete))?;
+        b.log.ende = complete;
         Ok(b)
     }
     // Pro Modell höchstens ein laufendes Zeitfenster. Während eines neuen
@@ -132,13 +174,13 @@ impl Budget {
         })
     }
     /// Sechs u64 mit Trennzeichen und Bonusmarkierung passen in 128 Byte.
-    /// Weiterhin genau ein Schreibvorgang vor der Antwort, kein verzögertes Puffern.
+    /// Der vollständige Eintrag wird vor der Antwort geschrieben.
     fn eintrag(&mut self, args: std::fmt::Arguments<'_>) -> io::Result<()> {
         let mut bytes = [0u8; 128];
         let mut rest = &mut bytes[..];
         rest.write_fmt(args)?;
         let n = 128 - rest.len();
-        self.log.write_all(&bytes[..n])
+        self.log.schreiben(&bytes[..n])
     }
     pub fn flush_pause(&mut self) -> io::Result<()> {
         if let Some((m, a, b)) = self.kurz.take() {
@@ -150,7 +192,7 @@ impl Budget {
         self.flush_pause()?;
         if let Some((_, end, _)) = self.history.get_mut(&model).and_then(|h| h.0.back_mut()) {
             if t > *end {
-                self.log.write_all(format!("+ {model} {t}\n").as_bytes())?;
+                self.log.schreiben(format!("+ {model} {t}\n").as_bytes())?;
 
                 *end = t
             }
@@ -307,5 +349,34 @@ fn maximale_zeile_und_defektes_ende() -> io::Result<()> {
     assert_eq!(fs::read(&path)?, b"1 0 1\r\n1 1 2\n");
     fs::write(&path, b"1 0 1 2\n")?;
     assert!(Budget::open(&dir).is_err());
+    fs::remove_dir_all(dir)
+}
+
+#[test]
+fn zeitbuch_blockwechsel_und_ungeplanter_abbruch() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("rest-{}-{}", std::process::id(), now()));
+    fs::create_dir(&dir)?;
+    let path = dir.join("zeitbuch");
+    let mut b = Budget::open(&dir)?;
+    let mut erwartet = String::new();
+    for i in 1..=5000 {
+        b.charge(42, i * 10, 8)?;
+        erwartet.push_str(&format!("42 {} {}\n", i * 10, i * 10 + 8));
+    }
+    let bytes = fs::read(&path)?;
+    assert!(bytes.starts_with(erwartet.as_bytes()));
+    let rest = &bytes[erwartet.len()..];
+    assert!(!rest.is_empty() && rest.iter().all(|v| *v == 0));
+    drop(b);
+    // Ein abgebrochener letzter Schreibvorgang lässt Daten vor dem Nullrest.
+    let mut abbruch = bytes;
+    abbruch[erwartet.len()..][..4].copy_from_slice(b"42 5");
+    fs::write(&path, abbruch)?;
+    let mut b = Budget::open(&dir)?;
+    assert!(!b.fits(42, 50001, 2));
+    b.charge(42, 50010, 1)?;
+    drop(b);
+    erwartet.push_str("42 50010 50011\n");
+    assert_eq!(fs::read(&path)?, erwartet.as_bytes());
     fs::remove_dir_all(dir)
 }

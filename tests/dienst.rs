@@ -26,6 +26,7 @@ fn gemeinsames_lagebild() {
         thread::sleep(Duration::from_millis(10));
     }
     let mut leser = Client::beobachten(&dir).unwrap();
+    assert!(!leser.ereigniskanal());
     assert!(leser.reserve(1, 1, 1, 1).is_err());
     assert_eq!(leser.bilanz(1).unwrap()[2], 0);
     assert!(!std::fs::read_dir(&dir)
@@ -35,6 +36,7 @@ fn gemeinsames_lagebild() {
     drop(leser);
     let mut a = Client::connect(&dir).unwrap();
     let mut b = Client::connect(&dir).unwrap();
+    assert!(a.ereigniskanal() && b.ereigniskanal());
     assert_eq!(a.snapshot().unwrap()[4], 6999);
     assert_eq!(a.refresh().unwrap()[0], 0);
     assert_eq!(b.snapshot().unwrap()[4], 6998);
