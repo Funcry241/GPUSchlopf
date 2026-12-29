@@ -1,0 +1,143 @@
+/// Gemeinsame Grundlagen: Karte, Rahmen, Fehler, Uhr und die Dateien des Dienstes.
+/// Ein Rahmen besteht immer aus acht Zahlen. Größen in MiB, Zeiten in ms.
+namespace gpuschlopf
+
+/// Grund, aus dem der Dienst anhält. Lieber anhalten als doppelt vergeben.
+@derive(Show)
+pub struct Halt { text: str }
+
+@derive(Copy)
+pub struct Card {
+    bus: u64 = 0
+    free: u64 = 0
+    total: u64 = 0
+    load: u64 = 0
+    temp: Option<u64> = .None
+    display: bool = false
+    /// Gerätekennung des Treibers in zwei Hälften, beide 0 falls unbekannt.
+    hoch: u64 = 0
+    tief: u64 = 0
+}
+
+pub const NULL: [u64; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+
+pub fn code(n: u64) -> [u64; 8] { [n, 0, 0, 0, 0, 0, 0, 0] }
+
+/// 70 Grad und mehr. Ohne Messwert gilt die Karte nicht als heiß.
+pub fn heiss(c: Card) -> bool { if c.temp is .Some(t) { t >= 70 } else { false } }
+
+/// Unter 70 Grad mit Messwert. Ohne Messwert gilt die Karte nicht als kühl.
+pub fn kuehl(c: Card) -> bool { if c.temp is .Some(t) { t < 70 } else { false } }
+
+/// Speicher, den Windows und Treiber behalten.
+pub fn reserve(c: Card) -> u64 { if c.display { 1024 } else { 256 } }
+
+pub fn jetzt() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
+
+/// Ganze Dezimalzahl ohne Vorzeichen, sonst `None`.
+pub fn zahl(text: [u8]) -> Option<u64> {
+    if text.len() == 0 { return .None }
+    let n: u64 = 0
+    for b in text {
+        if b < 48 || b > 57 { return .None }
+        let z = (b - 48).to_u64()
+        if n > (std.u64.MAX - z) / 10 { return .None }
+        n = n * 10 + z
+    }
+    .Some(n)
+}
+
+/// Alle Zahlen einer Zeile, `None` sobald ein Wort keine ist.
+pub fn zahlen(text: [u8]) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    let i: u64 = 0
+    while i < text.len() {
+        if leerraum(text[i]) {
+            i = i + 1
+        } else {
+            let a = i
+            while i < text.len() && !leerraum(text[i]) { i = i + 1 }
+            let .Some(n) = zahl(text[a..i]) else { return .None }
+            out.push(n)
+        }
+    }
+    .Some(move out)
+}
+
+priv fn leerraum(b: u8) -> bool { b == 32 || (b >= 9 && b <= 13) }
+
+/// Text aus fremden Bytes, Ungültiges wird ersetzt.
+pub fn text_aus(b: [u8]) -> str { b.to_vec().into_str_lossy() }
+
+/// Kennung hinter einem Dateipräfix wie `zusage-`. `None`, wenn das Präfix fehlt.
+pub fn nach(name: str, kopf: str) -> Option<view str> {
+    if name.starts_with(kopf) { .Some(name[kopf.len()..name.len()]) } else { .None }
+}
+
+/// Acht Zahlen als 64 Bytes, kleinstes Byte zuerst.
+pub fn anhaengen(mut out: Vec<u8>, f: [u64; 8]) { for n in f { out.push_u64_le(n) } }
+
+pub fn wort(b: [u8], at: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0u64..8 { n = n | (b[at + i].to_u64() << (8 * i)) }
+    n
+}
+
+pub fn zeile(b: [u8], at: u64) -> [u64; 8] {
+    let f = NULL
+    for i in 0u64..8 { f[i] = wort(b, at + 8 * i) }
+    f
+}
+
+// Dateien. Jeder Fehler nennt den Pfad und hält den Dienst an.
+priv fn grund(e: std.sys.IoError) -> Halt { Halt { text: "$e" } }
+
+pub fn d_offen(pfad: str, wie: std.sys.OpenHow) -> std.os.Fd needs { std.sys.Fs } fails { Halt } {
+    std.sys.Fs.open(pfad, wie) catch { e => fail grund(e) }
+}
+
+pub fn d_schreiben(fd: std.os.Fd, bytes: [u8]) needs { std.sys.Fs } fails { Halt } {
+    std.sys.Fs.write_all(fd, bytes) catch { e => fail grund(e) }
+}
+
+pub fn d_sichern(fd: std.os.Fd, voll: bool) needs { std.sys.Fs } fails { Halt } {
+    std.sys.Fs.sync(fd, if voll { .Stable } else { .Ordered }) catch { e => fail grund(e) }
+}
+
+pub fn d_laenge(fd: std.os.Fd) -> u64 needs { std.sys.Fs } fails { Halt } {
+    std.sys.Fs.size(fd) catch { e => fail grund(e) }
+}
+
+pub fn d_lesen(pfad: str) -> Vec<u8> needs { std.sys.Fs } fails { Halt } {
+    std.sys.Fs.read(pfad) catch { e => fail grund(e) }
+}
+
+pub fn d_da(pfad: str) -> bool needs { std.sys.Fs } fails { Halt } {
+    std.sys.Fs.exists(pfad) catch { e => fail grund(e) }
+}
+
+pub fn d_liste(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { Halt } {
+    std.sys.Fs.list(dir) catch { e => fail grund(e) }
+}
+
+pub fn d_weg(pfad: str) needs { std.sys.Fs } fails { Halt } {
+    std.sys.Fs.remove(pfad) catch { e => fail grund(e) }
+}
+
+/// Schreibt `bytes` gesichert in eine Nebendatei und ersetzt damit `pfad`.
+pub fn d_ersetzen(pfad: str, bytes: [u8]) needs { std.sys.Fs } fails { Halt } {
+    d_neu("$pfad.neu", bytes)?
+    d_umbenennen("$pfad.neu", pfad)?
+}
+
+/// Legt `pfad` neu an oder überschreibt ihn.
+pub fn d_neu(pfad: str, bytes: [u8]) needs { std.sys.Fs } fails { Halt } {
+    let fd = d_offen(pfad, .Truncate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    d_schreiben(fd, bytes)?
+    d_sichern(fd, false)?
+}
+
+pub fn d_umbenennen(von: str, nach: str) needs { std.sys.Fs } fails { Halt } {
+    std.sys.Fs.rename(von, nach) catch { e => fail grund(e) }
+}

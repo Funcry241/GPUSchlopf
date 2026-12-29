@@ -1,0 +1,186 @@
+/// Reihenfolge je Karte: wer wartet, wer weichen muss, was zuletzt lief.
+namespace gpuschlopf
+
+@derive(Copy)
+priv struct Wartend { id: u64, f: [u64; 8], bis: u64 }
+
+/// Protokoll 4 schließt nach einer Absage die Verbindung. Nur die betroffene
+/// Karte merkt sich den Platzbedarf bis zum nächsten Versuch.
+@derive(Copy)
+priv struct Bedarf { bus: u64, k0: u64, k1: u64, ab: u64, bis: u64 }
+
+@derive(Copy)
+priv struct Karte {
+    zuletzt: u64 = 0
+    folge: u64 = 0
+    zusagen: u64 = 0
+    wechsel: u64 = 0
+    messungen: u64 = 0
+    summe: u64 = 0
+    zusatz_ms: u64 = 0
+}
+
+pub struct Plan {
+    priv waiting: Vec<Wartend> = []
+    priv demand: Vec<Bedarf> = []
+    priv karten: Map<u64, Karte> = Map.new()
+}
+
+priv fn Plan.karte(p: Plan, bus: u64) -> Karte {
+    if p.karten.get_view(bus) is .Some(k) { return k.to_owned() }
+    Karte {}
+}
+
+pub fn Plan.blocked(mut p: Plan, bus: u64, k: (u64, u64), t: u64, erneut: u64) {
+    p.demand.retain { d => d.bis >= t }
+    let ab = t
+    let bis = t.saturating_add(if k.0 != 0 { 65_000 } else { 30_000 })
+    if erneut != 0 {
+        // Während der Client schläft, darf ein anderes Modell weiterarbeiten.
+        let faellig = t.saturating_add(erneut)
+        ab = std.num.max(faellig.saturating_sub(20_000), t)
+        bis = faellig.saturating_add(5_000)
+    }
+    let neu = Bedarf { bus, k0: k.0, k1: k.1, ab, bis }
+    for d in mut p.demand {
+        if d.k0 == k.0 && d.k1 == k.1 {
+            d = neu
+            return
+        }
+    }
+    if p.demand.len() < 1024 { p.demand.push(neu) }
+}
+
+pub fn Plan.served(mut p: Plan, k: (u64, u64)) { p.demand.retain { d => d.k0 != k.0 || d.k1 != k.1 } }
+
+pub fn Plan.first_place(p: Plan, bus: u64, t: u64) -> Option<(u64, u64)> {
+    for d in p.demand {
+        if d.bus == bus && d.ab <= t && d.bis >= t { return .Some((d.k0, d.k1)) }
+    }
+    .None
+}
+
+pub fn Plan.pressure(p: Plan, bus: u64, t: u64) -> bool { p.first_place(bus, t) is .Some(_) }
+
+pub fn Plan.waiting_on(p: Plan, bus: u64, t: u64, ausser: u64) -> bool {
+    if p.pressure(bus, t) { return true }
+    for q in p.waiting {
+        if q.id != ausser && q.bis >= t && (q.f[1] == 0 || q.f[1] == bus) { return true }
+    }
+    false
+}
+
+pub fn Plan.defer_model(mut p: Plan, model: u64) { p.waiting.retain { q => q.f[3] != model } }
+
+pub fn Plan.must_yield(p: Plan, bus: u64, model: u64, t: u64) -> bool {
+    let k = p.karte(bus)
+    let full = k.zuletzt == model && k.folge >= 16
+    for q in p.waiting {
+        if q.bis >= t && (q.f[1] == 0 || q.f[1] == bus) && q.f[3] != model && (full || q.f[6] == 1) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn Plan.cancel(mut p: Plan, id: u64) { p.waiting.retain { q => q.id != id } }
+
+pub fn Plan.submit(mut p: Plan, id: u64, f: [u64; 8], t: u64) {
+    p.waiting.retain { q => q.bis >= t }
+    for q in mut p.waiting {
+        if q.id == id {
+            if gleich(q.f, f) {
+                q.bis = t.saturating_add(30_000)
+                return
+            }
+        }
+    }
+    p.cancel(id)
+    p.waiting.push(Wartend { id, f, bis: t.saturating_add(30_000) })
+}
+
+pub fn gleich(a: [u64; 8], b: [u64; 8]) -> bool {
+    for i in 0u64..8 { if a[i] != b[i] { return false } }
+    true
+}
+
+pub fn Plan.grant(mut p: Plan, id: u64, bus: u64, model: u64) {
+    p.cancel(id)
+    let b = p.karte(bus)
+    b.zusagen = b.zusagen.saturating_add(1)
+    if b.zuletzt == model {
+        b.folge = b.folge.saturating_add(1)
+    } else {
+        if b.zuletzt != 0 { b.wechsel = b.wechsel.saturating_add(1) }
+        b.zuletzt = model
+        b.folge = 1
+    }
+    p.karten.insert(bus, b)
+}
+
+pub fn Plan.zusatz(mut p: Plan, bus: u64, ms: u64) {
+    let b = p.karte(bus)
+    b.zusatz_ms = b.zusatz_ms.saturating_add(ms)
+    p.karten.insert(bus, b)
+}
+
+pub fn Plan.messen(mut p: Plan, cards: [Card]) {
+    for c in cards {
+        if c.bus != 0 && c.load <= 100 {
+            let b = p.karte(c.bus)
+            b.messungen = b.messungen.saturating_add(1)
+            b.summe = b.summe.saturating_add(c.load)
+            p.karten.insert(c.bus, b)
+        }
+    }
+}
+
+pub fn Plan.bilanz(p: Plan, bus: u64) -> [u64; 8] {
+    let b = p.karte(bus)
+    [0, bus, b.zusagen, b.wechsel, b.messungen, b.summe, b.zusatz_ms, 0]
+}
+
+/// Bei gleichem Rang gewinnt der früheste Eintrag. Der 17. Platz gehört einem
+/// anderen Modell, sofern möglich.
+pub fn Plan.first(p: Plan, bus: u64, space: u64, loaded: [u64]) -> Option<u64> {
+    let k = p.karte(bus)
+    let rank: u64 = 99
+    let best: Option<u64> = .None
+    for q in p.waiting {
+        let f = q.f
+        if f[2] > space || (f[1] != 0 && f[1] != bus) { continue }
+        let cold: u64 = 1
+        for m in loaded { if m == f[3] { cold = 0 } }
+        let r = if k.folge >= 16 && f[3] != k.zuletzt { 1 - cold } else {
+            2 + (if f[6] == 0 { 2 } else { 0 }) + cold
+        }
+        if r < rank {
+            rank = r
+            best = .Some(q.id)
+            if r == 0 { break }
+        }
+    }
+    best
+}
+
+@derive(Copy)
+priv struct Dauer { model: u64, bus: u64, count: u64, us: u64, n: u64 }
+
+/// Gemessene Dauer je Modell, Karte und Stapelgröße.
+pub struct Zeiten { priv l: Map<(u64, u64, u64), Dauer> = Map.new() }
+
+pub fn Zeiten.record(mut z: Zeiten, model: u64, bus: u64, count: u64, us: u64) {
+    if us < 1 || us > 180_000_000 { return }
+    let d = Dauer { model, bus, count, us, n: 0 }
+    if z.l.get_view((model, bus, count)) is .Some(x) { d = x.to_owned() }
+    d.us = (3 * d.us + us) / 4
+    d.n = d.n + 1
+    z.l.insert((model, bus, count), d)
+}
+
+pub fn Zeiten.estimate(z: Zeiten, model: u64, bus: u64, count: u64) -> Option<u64> {
+    if z.l.get_view((model, bus, count)) is .Some(x) {
+        if x.n >= 3 { return .Some(x.us) }
+    }
+    .None
+}

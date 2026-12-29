@@ -1,0 +1,379 @@
+/// Das Buch des Dienstes: wer hält wie viel Speicher auf welcher Karte.
+/// Jede Zusage steht im Journal, bevor der Client sie erfährt.
+namespace gpuschlopf
+
+@derive(Copy, Eq)
+priv enum Lage { Zugesagt, Belegt, Warm, Verwaist }
+
+@derive(Copy)
+priv struct Zusage {
+    bus: u64
+    size: u64
+    baseline: u64
+    model: u64
+    external: bool = false
+    allocated: bool = false
+    lage: Lage = .Verwaist
+    until: u64 = 0
+    count: u64 = 1
+}
+
+priv const MARKE: u64 = 0x47505503
+
+pub linear struct Buch {
+    dir: str
+    priv start: u64
+    plan: Plan
+    priv zeiten: Zeiten
+    budget: Budget
+    /// Speicher im Arbeitsspeicher bereitgehaltener Modelle je Client.
+    priv ram: Map<u64, (u64, u64)>
+    /// Clients, deren Sperrdatei auf dieser Leitung schon geprüft ist.
+    priv geprueft: Map<u64, bool>
+    priv items: Map<u64, Zusage>
+    priv journal: std.os.Fd
+    priv plaetze: Map<u64, Platz>
+    priv platzbuch: std.os.Fd
+    priv baeume: Map<u64, Baum>
+    priv orders: Auftraege
+}
+
+pub fn Buch.zu(move b: Buch) needs { std.sys.Fs, Sys } {
+    let Buch { budget, journal, platzbuch, baeume, orders, .. } = move b
+    for t in baeume.values_view() { t.zu() }
+    Budget.zu(move budget)
+    Auftraege.zu(move orders)
+    std.sys.Fs.close_quiet(move journal)
+    std.sys.Fs.close_quiet(move platzbuch)
+}
+
+priv fn zusage_zeile(mut out: Vec<u8>, id: u64, z: Zusage) {
+    anhaengen(mut out, [
+        id, z.bus, z.size, z.baseline, z.model,
+        if z.external { 1 } else { 0 }, if z.allocated { 1 } else { 0 }, MARKE,
+    ])
+}
+
+priv fn zusagen_laden(dir: str) -> Map<u64, Zusage> needs { std.sys.Fs } fails { Halt } {
+    let items: Map<u64, Zusage> = Map.new()
+    // Einzeldateien der ersten Versionen.
+    for e in d_liste(dir)? {
+        let .Some(key) = nach(e.name, "zusage-") else { continue }
+        let .Some(id) = zahl(key) else { fail Halt { text: "Zusage beschädigt" } }
+        let .Some(v) = zahlen(d_lesen("$dir/${e.name}")?) else { fail Halt { text: "Zusage beschädigt" } }
+        if v.len() < 4 { fail Halt { text: "Zusage beschädigt" } }
+        items.insert(id, Zusage {
+            bus: v[0], size: v[1], baseline: v[2], model: v[3]
+            external: v.len() < 5 || v[4] != 0
+            allocated: v.len() > 5 && v[5] == 1
+        })
+    }
+    let pfad = "$dir/speicherbuch"
+    if d_da(pfad)? {
+        let b = d_lesen(pfad)?
+        // Einziger Schreiber. Nur vollständige Datensätze konnten quittiert werden.
+        for i in 0u64..b.len() / 64 {
+            let r = zeile(b, i * 64)
+            if r[7] != MARKE || r[5] > 1 || r[6] > 1 { fail Halt { text: "Speicherbuch beschädigt" } }
+            if r[2] == 0 {
+                let _ = items.remove(r[0])
+            } else {
+                items.insert(r[0], Zusage {
+                    bus: r[1], size: r[2], baseline: r[3], model: r[4]
+                    external: r[5] == 1, allocated: r[6] == 1
+                })
+            }
+        }
+    }
+    items
+}
+
+/// Lädt alle Bücher und holt nach, was seit dem letzten Lauf geschah.
+pub fn Buch.open(dir: str) -> Buch needs { std.sys.Fs, std.sys.Clock, Sys } fails { Halt } {
+    let b = laden(dir)?
+    let r = try b.anlauf()
+    if r is .Err(e) {
+        let e = e.clone()
+        Buch.zu(move b)
+        fail e
+    }
+    b
+}
+
+fn Buch.anlauf(mut b: Buch) needs { std.sys.Fs, std.sys.Clock, Sys } fails { Halt } {
+    b.orders.anlauf()?
+    b.platz_nachholen()?
+}
+
+priv fn laden(dir: str) -> Buch needs { std.sys.Fs, std.sys.Clock, Sys } fails { Halt } {
+    let items = zusagen_laden(dir)?
+    // Beim Start auf offene Zusagen verkürzen. Alte Dateien erst nach
+    // vollständiger Übernahme entfernen. Ein zweiter Start ist idempotent.
+    let kurz: Vec<u8> = []
+    for id in items.keys_view() {
+        if items.get_view(id) is .Some(z) { zusage_zeile(mut kurz, id, z) }
+    }
+    d_ersetzen("$dir/speicherbuch", kurz)?
+    alte_weg(dir, "zusage-")?
+    let plaetze = plaetze_laden(dir)?
+    platzbuch_kuerzen(dir, plaetze)?
+    let journal = d_offen("$dir/speicherbuch", .Append)?
+    errdefer std.sys.Fs.close_quiet(move journal)
+    let platzbuch = d_offen("$dir/platzbuch", .Append)?
+    errdefer std.sys.Fs.close_quiet(move platzbuch)
+    let budget = Budget.open(dir)?
+    errdefer Budget.zu(move budget)
+    let orders = Auftraege.open(dir)?
+    Buch {
+        dir: dir.clone(), start: std.sys.Clock.now(), plan: Plan {}, zeiten: Zeiten {}
+        budget, ram: Map.new(), geprueft: Map.new(), items, journal, plaetze, platzbuch
+        baeume: Map.new(), orders
+    }
+}
+
+/// Entfernt übernommene Einzeldateien eines früheren Formats.
+priv fn alte_weg(dir: str, kopf: str) needs { std.sys.Fs } fails { Halt } {
+    for e in d_liste(dir)? {
+        if nach(e.name, kopf) is .Some(key) {
+            if zahl(key) is .Some(_) { d_weg("$dir/${e.name}")? }
+        }
+    }
+}
+
+/// Uhr des Dienstes in ms. Sie springt nicht und läuft über Neustarts weiter.
+pub fn Buch.tick(b: Buch) -> u64 needs { std.sys.Clock } {
+    b.budget.origin.saturating_add((std.sys.Clock.now() - b.start) / 1_000_000)
+}
+
+fn Buch.sichern(mut b: Buch, id: u64, z: Zusage) needs { std.sys.Fs } fails { Halt } {
+    let out: Vec<u8> = []
+    zusage_zeile(mut out, id, z)
+    d_schreiben(b.journal, out)?
+    b.items.insert(id, z)
+}
+
+fn Buch.entfernen(mut b: Buch, id: u64) needs { std.sys.Fs } fails { Halt } {
+    let out: Vec<u8> = []
+    anhaengen(mut out, [id, 0, 0, 0, 0, 0, 0, MARKE])
+    d_schreiben(b.journal, out)?
+    let _ = b.items.remove(id)
+}
+
+/// Zugesagter Speicher, der im Messwert der Karte noch nicht erscheint.
+pub fn Buch.pending(b: Buch, bus: u64) -> u64 {
+    let n: u64 = 0
+    for p in b.plaetze.values_view() { if p.bus == bus { n = n.saturating_add(p.mib) } }
+    for z in b.items.values_view() { if z.bus == bus && !z.allocated { n = n.saturating_add(z.size) } }
+    n
+}
+
+/// Gibt frei, was nachweislich niemand mehr hält.
+pub fn Buch.reap(mut b: Buch) needs { std.sys.Fs, std.sys.Clock, Sys } fails { Halt } {
+    let t = b.tick()
+    b.platz_abgleichen(t)?
+    let weg: Vec<(u64, u64)> = []
+    for id in b.items.keys_view() {
+        if b.items.get_view(id) is .Some(z) {
+            // Im Zweifel bleibt die Zusage gesperrt.
+            if z.lage == .Verwaist && !z.external && !(gesperrt(b.dir, id) ?? true) { weg.push((id, z.model)) }
+        }
+    }
+    for w in weg {
+        let t = b.tick()
+        b.budget.stop(w.1, t)?
+        b.entfernen(w.0)?
+        let _ = try std.sys.Fs.remove("${b.dir}/client-${w.0}")
+    }
+}
+
+pub fn Buch.dispatch(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64) -> [u64; 8] needs { std.sys.Fs, std.sys.Clock, Sys } fails { Halt } {
+    let t = if f[0] == 1 { stamp } else { b.tick() }
+    let r = b.handle(id, f, cards, t)?
+    if ((f[0] >= 2 && f[0] <= 4) || f[0] == 7) && r[0] == 0 {
+        r[4] = jetzt().saturating_add(r[4].saturating_sub(b.tick()))
+    }
+    r
+}
+
+/// Kühl, niemand wartet und kein anderer Client hält hier Speicher.
+fn Buch.frei(b: Buch, c: Card, id: u64, t: u64) -> bool {
+    if !kuehl(c) || b.plan.waiting_on(c.bus, t, id) { return false }
+    for x in b.items.keys_view() {
+        if x != id { if b.items.get_view(x) is .Some(z) { if z.bus == c.bus { return false } } }
+    }
+    for x in b.plaetze.keys_view() {
+        if x != id { if b.plaetze.get_view(x) is .Some(p) { if p.bus == c.bus { return false } } }
+    }
+    true
+}
+
+fn Buch.modell_vergeben(b: Buch, model: u64) -> bool {
+    for z in b.items.values_view() { if z.model == model { return true } }
+    b.rechnet(model)
+}
+
+pub fn Buch.handle(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64) -> [u64; 8] needs { std.sys.Fs, std.sys.Clock, Sys } fails { Halt } {
+    let op = f[0]
+    let bus = f[1]
+    let size = f[2]
+    let model = f[3]
+    let nein = [1u64; 8]
+    if op == 0 { b.auftrag_getrennt(id)? }
+    if op >= 20 && op <= 27 { return b.tentakel(id, f, cards, stamp)? }
+    if (op >= 10 && op <= 14) || (op == 0 && b.plaetze.contains(id)) { return b.platz(id, f, cards, stamp)? }
+    if op == 15 {
+        for c in cards { if bus != 0 && c.bus == bus { return b.plan.bilanz(bus) } }
+        return nein
+    }
+    if op == 8 {
+        if size == 0 {
+            let _ = b.ram.remove(id)
+        } else if model != 0 {
+            b.ram.insert(id, (model, size))
+        } else {
+            return nein
+        }
+        return [0, model, size, 0, 0, 0, 0, 0]
+    }
+    if op == 9 {
+        let n: u64 = 0
+        for v in b.ram.values_view() { if v.0 == model { n = std.num.max(n, v.1) } }
+        return [0, n, 0, 0, 0, 0, 0, 0]
+    }
+    if op == 6 || op == 0 {
+        b.plan.cancel(id)
+        if op == 6 { return NULL }
+        let _ = b.ram.remove(id)
+        let _ = b.geprueft.remove(id)
+        let _ = b.items.modify(id) { mut z => z.lage = .Verwaist }
+        return NULL
+    }
+    if op == 1 { return [0, stamp, cards.len(), 0, 0, 0, 0, 0] }
+    if op == 2 { return b.zusagen(id, f, cards, stamp)? }
+    let extra = false
+    let da: Option<Zusage> = .None
+    if b.items.get_view(id) is .Some(z) { da = .Some(z.to_owned()) }
+    if op == 7 && da is .Some(z) {
+        if z.lage == .Warm {
+            let karte: Option<Card> = .None
+            for c in cards { if c.bus == z.bus && karte is .None { karte = .Some(c) } }
+            let .Some(c) = karte else { return [3u64; 8] }
+            extra = !b.budget.fits(z.model, stamp, f[5])
+            if heiss(c) || b.plan.pressure(z.bus, stamp) { return [3u64; 8] }
+            if extra && (!b.frei(c, id, stamp) || !b.budget.allowed(z.model, stamp, f[5], true)) { return [3u64; 8] }
+        }
+    }
+    let .Some(z) = da else { return nein }
+    let info: [u64; 8] = [0, z.bus, z.size, z.model, z.until, 0, 0, 0]
+    if op == 3 && z.lage == .Zugesagt && stamp < z.until {
+        let belegt = false
+        for c in cards {
+            if c.bus == z.bus && c.total > 0 && c.free <= z.baseline.saturating_sub(z.size) { belegt = true }
+        }
+        if !belegt { return nein }
+        z.allocated = true
+        z.lage = .Belegt
+        b.sichern(id, z)?
+        return info
+    }
+    if op == 4 && z.lage == .Belegt {
+        b.budget.pause(z.model, stamp)?
+        z.lage = .Warm
+        b.items.insert(id, z)
+        return info
+    }
+    if op == 7 && z.lage == .Warm {
+        if b.rechnet(z.model) || b.plan.must_yield(z.bus, z.model, stamp) { return [3u64; 8] }
+        z.until = b.budget.book(z.model, stamp, f[5], extra)?
+        b.plan.grant(id, z.bus, z.model)
+        if extra { b.plan.zusatz(z.bus, f[5]) }
+        b.plan.defer_model(z.model)
+        info[4] = z.until
+        z.lage = .Belegt
+        b.items.insert(id, z)
+        return info
+    }
+    if op == 5 {
+        if z.lage == .Warm { b.budget.flush_pause()? } else { b.budget.stop(z.model, stamp)? }
+        b.zeiten.record(z.model, z.bus, z.count, f[5])
+        b.entfernen(id)?
+        return info
+    }
+    nein
+}
+
+/// Neue Zusage nach Protokoll 3: Karte wählen, Zeit buchen, ins Journal schreiben.
+fn Buch.zusagen(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64) -> [u64; 8] needs { std.sys.Fs, std.sys.Clock, Sys } fails { Halt } {
+    let bus = f[1]
+    let size = f[2]
+    let model = f[3]
+    let extern_bit: u64 = 1u64 << 63
+    if (f[7] & (extern_bit - 1)) > 65_535 || size == 0 || model == 0 || f[6] > 1 || size > f[4]
+        || b.items.contains(id) || (!b.geprueft.contains(id) && !(gesperrt(b.dir, id) ?? false)) {
+        return [1u64; 8]
+    }
+    b.geprueft.insert(id, true)
+    let bonus = !b.budget.fits(model, stamp, f[5])
+    let weg = b.modell_vergeben(model)
+    if !weg && bonus {
+        let eine = false
+        for c in cards { if (bus == 0 || c.bus == bus) && b.frei(c, id, stamp) { eine = true } }
+        weg = !eine || !b.budget.allowed(model, stamp, f[5], true)
+    }
+    if weg {
+        b.plan.cancel(id)
+        return code(3)
+    }
+    let count = std.num.max(f[7] & 65_535, 1)
+    let vergleichbar = cards.len() > 1
+    for c in cards { if b.zeiten.estimate(model, c.bus, count) is .None { vergleichbar = false } }
+    b.plan.submit(id, f, stamp)
+    let wahl: Option<Card> = .None
+    let rang: (u64, u64, u64, u64) = (0, 0, 0, 0)
+    for c in cards {
+        if c.bus == 0 || (bus != 0 && c.bus != bus) { continue }
+        if (f[6] == 0 && b.plan.pressure(c.bus, stamp)) || heiss(c) || (bonus && !b.frei(c, id, stamp)) { continue }
+        let frei = c.free.saturating_sub(b.pending(c.bus)).saturating_sub(reserve(c))
+        let geladen: Vec<u64> = []
+        let warm = false
+        for z in b.items.values_view() {
+            if z.bus == c.bus && (z.lage == .Warm || z.lage == .Belegt) {
+                geladen.push(z.model)
+                if z.model == model { warm = true }
+            }
+        }
+        let .Some(erster) = b.plan.first(c.bus, frei, geladen) else { continue }
+        if erster != id { continue }
+        let dauer = if vergleichbar {
+            (b.zeiten.estimate(model, c.bus, count) ?? 0).saturating_mul(100 + std.num.min(c.load, 100))
+        } else {
+            c.load
+        }
+        let r = (
+            (if warm { 0u64 } else { 2 }) + (if c.display && f[6] == 0 { 1u64 } else { 0 }),
+            dauer, c.load, std.u64.MAX - c.free,
+        )
+        if wahl is .None || vor(r, rang) {
+            wahl = .Some(c)
+            rang = r
+        }
+    }
+    let .Some(c) = wahl else { return code(2) }
+    let t0 = std.sys.Clock.now()
+    let until = b.budget.book(model, stamp, f[5], bonus)?
+    b.plan.grant(id, c.bus, model)
+    if bonus { b.plan.zusatz(c.bus, f[5]) }
+    b.plan.defer_model(model)
+    b.sichern(id, Zusage {
+        bus: c.bus, size, baseline: c.free, model, external: (f[7] >> 63) == 1
+        lage: .Zugesagt, until, count
+    })?
+    [0, c.bus, size, model, until, count, b.zeiten.estimate(model, c.bus, count) ?? 0, std.sys.Clock.now() - t0]
+}
+
+priv fn vor(a: (u64, u64, u64, u64), b: (u64, u64, u64, u64)) -> bool {
+    if a.0 != b.0 { return a.0 < b.0 }
+    if a.1 != b.1 { return a.1 < b.1 }
+    if a.2 != b.2 { return a.2 < b.2 }
+    a.3 < b.3
+}

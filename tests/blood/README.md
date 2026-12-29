@@ -12,19 +12,18 @@ Im Stammordner einmal die Abhängigkeiten aus den beiden Sperrdateien laden.
 ~~~sh
 cargo fetch --locked
 cd tests/blood
-blood --frozen pkg fetch
+blood pkg fetch
 python3 pruefen.py
 ~~~
 
 Für weitere Durchläufe reicht im Stammordner `python3 tests/blood/pruefen.py`.
 Unter Windows kann der Python-Befehl `py -3` heißen. Der Testlauf arbeitet
 offline. Blood prüft die Modelle in der VM ohne Zugriff auf Geräte oder
-Betriebsdaten. Danach laufen die Rust-Bibliothekstests mit simulierten Karten
-und kurzlebigen Hilfsprozessen. Die drei zusätzlichen Tests in
-[gegenprobe.rs](gegenprobe.rs) lädt das Skript in eine temporäre Kopie des
-Rust-Pakets. Damit bleiben die in [Tray/r21.sha256](../../Tray/r21.sha256)
-festgeschriebenen Quellen unverändert. Der reguläre Cargo-Build und die
-bestehende Windows-CI benötigen kein Blood und starten diesen Prüfstand nicht.
+Betriebsdaten. Danach baut das Skript das Prüfprogramm des Dienstes und
+startet die TENTAKEL-Tests mit simulierten Karten und kurzlebigen
+Hilfsprozessen, einschließlich der drei Grenzfälle in
+[gegenprobe.rs](gegenprobe.rs). Diese drei laufen auch in der Windows-CI,
+die Modelle selbst nicht.
 
 ## Prüfumfang
 
@@ -53,8 +52,8 @@ gültigen Sensorwerten technisch möglich ist. Im zweiten Modell sind die
 erfolgreichen Meldungen 23 und 24 zusammengefasst. Beide Clients haben
 ausreichend Zeitbudget, jeder benötigt genau einen Schritt.
 
-Die Rust-Gegenproben steuern die Reihenfolge von Messung und Sperre, einen
-Sensorausfall und die Übergabe zwischen zwei Clients direkt am Dienstkern.
+Die Gegenproben steuern die Reihenfolge von Messung und Sperre, einen
+Sensorausfall und die Übergabe zwischen zwei Clients am gebauten Blood-Dienst.
 Sie prüfen ausgewählte Abläufe aus den Modellen. Die vollständige Suche
 gilt nur für die Modelle. Sie setzt kooperierende Clients und intakte
 Betriebsbücher voraus. Treiber, echte GPU-Arbeit, beliebige Prozessbäume,

@@ -1,0 +1,115 @@
+/// Prüfprogramm, kein Bestandteil der Auslieferung. Die Tests in Rust steuern
+/// darüber dasselbe Buch und denselben Dienst über Ein- und Ausgabe.
+/// `buch DIR` nimmt einzelne Befehle, `dienst DIR` fragt nach Kartenwerten.
+namespace gpuschlopf.probe
+
+priv fn holen(mut puffer: std.bytes.Bytes, n: u64) -> bool needs { std.sys.Stdio } {
+    puffer.clear()
+    while puffer.len() < n {
+        let da = std.sys.Stdio.read_in_max(mut puffer, n - puffer.len()) catch { _ => return false }
+        if da == 0 { return false }
+    }
+    true
+}
+
+priv fn karten(n: u64) -> Option<Vec<gpuschlopf.Card>> needs { std.sys.Stdio } {
+    let out: Vec<gpuschlopf.Card> = []
+    let b = std.bytes.Bytes.new()
+    for _ in 0u64..n {
+        if !holen(mut b, 64) { return .None }
+        let r = gpuschlopf.zeile(b.view_of(), 0)
+        out.push(gpuschlopf.Card {
+            bus: r[0], free: r[1], total: r[2], load: r[3]
+            temp: if r[4] == std.u64.MAX { .None } else { .Some(r[4]) }
+            display: r[5] != 0, hoch: r[6], tief: r[7]
+        })
+    }
+    .Some(move out)
+}
+
+priv fn antworten(gut: bool, r: [u64; 8]) needs { std.sys.Stdio } {
+    let out: Vec<u8> = []
+    out.push_u64_le(if gut { 0 } else { 1 })
+    gpuschlopf.anhaengen(mut out, r)
+    let _ = try std.sys.Stdio.write_out(out)
+}
+
+/// Fragt den Test nach der nächsten Messung.
+priv layer Gestellt: gpuschlopf.Sensor needs { std.sys.Stdio, std.sys.Process } {
+    fn messen() -> Vec<gpuschlopf.Card> {
+        let _ = try std.sys.Stdio.write_out("?")
+        let b = std.bytes.Bytes.new()
+        if !holen(mut b, 8) { std.sys.Process.exit(0) }
+        karten(gpuschlopf.wort(b.view_of(), 0)) ?? []
+    }
+}
+
+priv fn befehl(mut b: gpuschlopf.Buch, k: [u64; 8]) -> [u64; 8] needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, gpuschlopf.Sys } fails { gpuschlopf.Halt } {
+    let z = gpuschlopf.NULL
+    match k[0] {
+        1 | 2 => {
+            let p = std.bytes.Bytes.new()
+            if !holen(mut p, 64) { return z }
+            let f = gpuschlopf.zeile(p.view_of(), 0)
+            let c = karten(k[3]) ?? []
+            if k[0] == 1 { b.handle(k[1], f, c, k[2])? } else { b.dispatch(k[1], f, c, k[2])? }
+        }
+        3 => {
+            b.reap()?
+            z
+        }
+        4 => {
+            z[0] = b.pending(k[1])
+            z
+        }
+        5 => {
+            z[0] = b.tick()
+            z
+        }
+        6 => {
+            b.platz_abgleichen(k[2])?
+            z
+        }
+        7 => {
+            z[0] = if b.rechnet(k[1]) { 1 } else { 0 }
+            z
+        }
+        8 => {
+            z[0] = b.budget.rest(k[1], k[2], k[3])
+            z
+        }
+        _ => z,
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Threads } {
+    provide { std.sys.Host, gpuschlopf.Sys, gpuschlopf.Netz } {
+        let dir = std.sys.Env.arg(1) ?? ""
+        if (std.sys.Env.arg(0) ?? "") == "dienst" {
+            let e = provide { Gestellt } { gpuschlopf.dienst(dir) }
+            std.sys.Stdio.eprintln(e.text)
+            return e.code
+        }
+        let b = gpuschlopf.Buch.open(dir) catch {
+            e => {
+                std.sys.Stdio.eprintln(e.text)
+                antworten(false, gpuschlopf.NULL)
+                return 1
+            }
+        }
+        antworten(true, gpuschlopf.NULL)
+        let k = std.bytes.Bytes.new()
+        while holen(mut k, 64) {
+            let r = try befehl(mut b, gpuschlopf.zeile(k.view_of(), 0))
+            match r {
+                .Ok(x) => antworten(true, x),
+                .Err(e) => {
+                    std.sys.Stdio.eprintln(e.text)
+                    antworten(false, gpuschlopf.NULL)
+                }
+            }
+        }
+        gpuschlopf.Buch.zu(move b)
+        0
+    }
+}

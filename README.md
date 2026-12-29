@@ -1,5 +1,7 @@
 # GpuSchlopf r21
 
+Der Dienst, die Anzeige und die Statusabfragen sind in Blood geschrieben. Aufbau, Einrichtung und Prüfung stehen in [blood/README.md](blood/README.md). Rust-Projekte binden weiterhin die Bibliothek aus `src/` ein, Schnittstelle und Datenbestand sind unverändert. Der fertige Tray enthält bis zu einem Neubau noch den Rust-Dienst aus r21.
+
 [Tray 1.0 für Windows x64](Tray/README.md) startet GpuSchlopf ohne Konsolenfenster. Nach dem ersten Dienststatus ist der Autostart für das eigene Windows-Konto standardmäßig aktiv. Über **Einstellungen → Mit Windows starten** lässt er sich dauerhaft ausschalten. Der bisherige Konsolenstart bleibt separat verfügbar.
 
 [TENTAKEL 1.1](TENTAKEL.md) ergänzt Transport 5 um eine reine Statusleitung. Die bisherigen Wege 3 und 4 bleiben erhalten. Die r21-Konsolenversion bestand den Windows-Selbsttest und meldete auf dem Zielrechner eine betriebsbereite GPU. Die Tray-Anzeige, die Anmeldung mit Autostart und die echte Modellberechnung bleiben auf Windows zu prüfen.
@@ -24,14 +26,14 @@ Der [Vertrag für r14](DIENST.md#r14) beschreibt die Reihenfolge bei Konkurrenz 
 
 ## Lokaler GPU-Dienst
 
-Im geklonten Repository unter Windows mit aktuellem Rust Stable und den MSVC-Buildwerkzeugen einmal lokal bauen und prüfen.
+Im geklonten Repository unter Windows mit eingerichtetem [Blood](blood/README.md) einmal lokal bauen und prüfen. Die Probe braucht zusätzlich Rust Stable.
 
 ~~~powershell
 git pull --ff-only
 .\tools.cmd pruefung
 ~~~
 
-Die Probe startet eigene kurzlebige Testprozesse mit getrenntem Speicherbuch. Sie misst die Planung, das Lesen, die Zusagen und den Abbruch eines Clients. Sie lädt keine Modelle. Für die Nutzung anschließend die lokale Instanz starten.
+Die Probe startet eigene kurzlebige Testprozesse mit getrenntem Speicherbuch. Sie prüft Zusagen, einen Neustart des Dienstes und den Abbruch eines Clients. Sie lädt keine Modelle. Für die Nutzung anschließend die lokale Instanz starten.
 
 ~~~powershell
 .\target\release\gpuschlopf.exe --dienst
@@ -47,7 +49,7 @@ Der Prozess wartet auf Eingaben. Er installiert keinen Windows-Dienst,
 
 ## Windows x64
 
-Im geklonten Repository mit aktuellem Rust Stable und den MSVC-Buildwerkzeugen:
+Im geklonten Repository mit eingerichtetem Blood:
 
 ~~~powershell
 git pull --ff-only
@@ -55,11 +57,8 @@ git pull --ff-only
 .\target\release\gpuschlopf.exe
 ~~~
 
-Die Projektkonfiguration setzt target-cpu=native für den Bau auf dem
-Zielrechner. Release verwendet Optimierungsstufe 3, Fat LTO, eine Codegen-Einheit
-und panic abort. Nach einem CPU-Wechsel mit einem frischen Zielverzeichnis
-neu bauen. Keine EXE zwischen Rechnern übertragen. GitHub führt die Prüfung
-in einem temporären Verzeichnis aus und veröffentlicht keine Binärpakete.
+GitHub führt die Prüfung in einem temporären Verzeichnis aus und
+veröffentlicht keine Binärpakete.
 
 **Enter** fragt erneut ab. **q** oder das Ende der Eingabe schließt den
 Treiberzugang und beendet den Prozess. Ein Snapshot unter 250 ms kann mehrere
@@ -100,60 +99,12 @@ gelten nur innerhalb einer Instanz und enden bei Freigabe oder Prozessende.
 Eine projektübergreifende Verbindung mit mehreren unabhängigen Clients und
 die eigentliche Auftragsausführung sind noch offen.
 
-## Lokaler Vergleich mit r3
-
-~~~powershell
-.\tools.cmd vergleich
-~~~
-
-Das Werkzeug entnimmt r3 (260de9a) aus dem lokalen Git-Verlauf, ohne
-den Arbeitsstand umzuschalten. Es kompiliert beide Revisionen mit der lokalen
-CPU-Konfiguration. Der Vergleich braucht eine vollständige Git-Historie bis r3,
-zwei erfolgreiche Hardwareabfragen und einen funktionierenden Treiber.
-Die CI verwendet stattdessen eine getrennte Testbibliothek mit zwei Geräten.
-
-Der erste beobachtete Start wird separat protokolliert. Er garantiert keinen
-kalten Betriebssystem-Cache. Dann folgen 20 Paare in wechselnder Reihenfolge.
-Die äußere Stoppuhr erfasst jeweils Programmstart bis zur vollständigen Antwort
-über eine Pipe sowie separat bis zum Prozessende. r3 baut NVML vor der Antwort
-ab, die aktuelle Fassung erst beim Beenden. Anschließend folgen 20 frische Anfragen in einer laufenden
-Sitzung mit jeweils 260 ms Abstand und direkt danach 20 Cache-Treffer. Die Pause
-liegt außerhalb der Messung. Die Gegenprobe ist ein r3-Neustart je Anfrage.
-Der Vergleich verlangt identische GPU-Namen und PCI-Adressen sowie Speicherwerte
-für alle Geräte. Bei einer mehr als 10 % langsameren frischen Folgeabfrage
-gegenüber r3 scheitert die Prüfung.
-
-Die normale Anzeige nennt die Zeit ab Programmeinstieg bzw. eingelesener
-Anfrage bis zur Ausgabe und einschließlich der gebündelten Hauptausgabe.
-Die abschließende Zeitzeile ist dabei ausgenommen. Es wird keine alte
-r2.referenz mehr gelesen. Nur der getrennte Vergleich beziffert die
-Ersparnis innerhalb derselben Messanordnung. Konsolenzeiten und Pipe-Zeiten
-nicht vermischen. Die CI-Zahlen mit simulierten Geräten sagen nichts über die
-Treiberzeit auf dem Zielrechner aus.
-
 [Projektkodex](KODEX.md)
 
-Für den simulierten Windows-Test ersetzt die CI ausschließlich in separaten
-Quellkopien beider Revisionen den Namen der Umgebungsvariable für das
-NVML-Ersatzverzeichnis. Der reguläre Build bleibt unverändert. Auf dem
-Zielrechner verwendet der Vergleich die echten Treiberpfade.
-
-## Zeitvergleich r14 und r15
-
-Im Repository unter Windows mit vollständiger Git-Historie ausführen.
-
-~~~powershell
-.\tools\latenz.cmd
-~~~
-
-Vier Messläufe je Revision in wechselnder Reihenfolge auf demselben Rechner. Der Befehl baut die Bibliothek aus r14 (558f468) und dem aktuellen Stand mit identischem Prüfprogramm und nativen Release-Einstellungen. Alle Prozesse laufen nacheinander. Die Probe simuliert zwei Karten. Gemessen werden 2.000 vollständige Zusagen mit bestätigter Freigabe und 800 Reaktivierungen eines geladenen Modells nach jeweils 11 ms Pause pro Revision. Das p99 wird aus allen Einzelmessungen je Revision berechnet. Pausen und die anschließende Rückmeldung warm() zählen nicht zur Reaktivierungszeit. Zyklus umfasst beide Aufrufe einschließlich der Rückmeldung. Es werden keine Modelle geladen. Die Zahlen hängen auch vom Aufwecken der Windows-Threads ab.
+Für den simulierten Windows-Test liest eine Testkopie der Quellen den Ordner
+der NVML-Ersatzbibliothek aus einer eigenen Umgebungsvariable. Der reguläre
+Bau bleibt unverändert.
 
 ## DepotSchlopf und Ollama ab r12
 
 Der [Vertrag für Protokoll 4](DIENST.md) beschreibt die vier Aufrufe für einen getrennten Modellprozess. Bereits vorhandene Clients mit Protokoll 3 bleiben lauffähig. DepotSchlopf bindet den neuen Weg direkt ein. Das frühere Beispiel papier ist ab r16 entfernt.
-
-Unter Windows vergleicht der folgende Befehl r14 und r15 mit denselben simulierten Messwerten, je zweimal in umgekehrter Reihenfolge. Zuerst prüft eine simulierte Stunde mit konkurrierenden Modellprozessen die tatsächlich gewährten Arbeitssekunden. Pro Durchlauf misst er 2.000 Paare aus rechnen und fertig sowie 200 Platzanfragen. Keine Inferenz, keine Installation und keine Änderung am laufenden Dienst.
-
-~~~powershell
-.\tools\leitung.cmd
-~~~

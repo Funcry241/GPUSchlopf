@@ -1,0 +1,242 @@
+/// Rechenzeit je Modell: höchstens 180 s in 10 gleitenden Minuten, auf einer
+/// freien kühlen Karte darüber hinaus kurze Zusatzfenster. Jede Buchung steht
+/// vor der Zusage im Zeitbuch.
+namespace gpuschlopf
+
+pub const FENSTER: u64 = 600_000
+pub const LIMIT: u64 = 180_000
+pub const EXTRA: u64 = 20_000
+
+/// Ein Rechenfenster und die Summe aller früheren.
+@derive(Copy)
+priv struct Lauf { a: u64, b: u64, vor: u64 }
+
+/// Läufe eines Modells, nach Beginn geordnet. `ab` ist der erste noch zählende.
+pub struct Verlauf { priv l: Vec<Lauf> = [], priv ab: u64 = 0 }
+
+fn Verlauf.push(mut h: Verlauf, a: u64, b: u64) {
+    let grenze = a.saturating_sub(FENSTER)
+    while h.ab < h.l.len() && h.l[h.ab].b <= grenze { h.ab = h.ab + 1 }
+    let vor: u64 = 0
+    if h.letzter() is .Some(x) { vor = x.vor + (x.b - x.a) }
+    if h.ab * 2 > h.l.len() {
+        let ab = h.ab
+        h.l.drop_front(ab)
+        h.ab = 0
+    }
+    h.l.push(Lauf { a, b, vor })
+}
+
+fn Verlauf.letzter(h: Verlauf) -> Option<Lauf> {
+    if h.ab < h.l.len() { .Some(h.l[h.l.len() - 1]) } else { .None }
+}
+
+fn Verlauf.ende(mut h: Verlauf, b: u64) {
+    let i = h.l.len() - 1
+    h.l[i].b = b
+}
+
+/// Rechenzeit ab `links`. Den angeschnittenen Lauf findet eine Binärsuche.
+fn Verlauf.used(h: Verlauf, links: u64) -> u64 {
+    let .Some(x) = h.letzter() else { return 0 }
+    if x.b <= links { return 0 }
+    let lo = h.ab
+    let hi = h.l.len()
+    while lo < hi {
+        let m = lo + (hi - lo) / 2
+        if h.l[m].b <= links { lo = m + 1 } else { hi = m }
+    }
+    let y = h.l[lo]
+    x.vor + (x.b - x.a) - y.vor - links.saturating_sub(y.a)
+}
+
+pub linear struct Budget {
+    priv verlauf: Map<u64, Verlauf>
+    priv log: std.os.Fd
+    /// Verkürzung nach einer Warmphase. Sie darf auf die nächste Buchung warten.
+    priv kurz: Option<Lauf>
+    priv kurz_m: u64
+    /// Spätester bekannter Zeitpunkt. Die Uhr des Dienstes läuft von hier weiter.
+    origin: u64
+}
+
+pub fn Budget.zu(move b: Budget) needs { std.sys.Fs } {
+    let Budget { log, .. } = move b
+    std.sys.Fs.close_quiet(move log)
+}
+
+pub fn Budget.open(dir: str) -> Budget needs { std.sys.Fs } fails { Halt } {
+    let pfad = "$dir/zeitbuch"
+    let log = d_offen(pfad, .Append)?
+    errdefer std.sys.Fs.close_quiet(move log)
+    let bytes = d_lesen(pfad)?
+    let voll = bytes.len()
+    while voll > 0 && bytes[voll - 1] != 10 { voll = voll - 1 }
+    if voll < bytes.len() {
+        // Ein abgerissener letzter Eintrag wurde nie bestätigt.
+        let w = d_offen(pfad, .ReadWrite)?
+        defer std.sys.Fs.close_quiet(move w)
+        std.sys.Fs.truncate(w, voll) catch { e => fail Halt { text: "$e" } }
+    }
+    let verlauf: Map<u64, Verlauf> = Map.new()
+    let origin: u64 = 0
+    let a: u64 = 0
+    while a < voll {
+        let e = a
+        while bytes[e] != 10 { e = e + 1 }
+        let ende = if e > a && bytes[e - 1] == 13 { e - 1 } else { e }
+        zeile_lesen(mut verlauf, mut origin, bytes[a..ende])?
+        a = e + 1
+    }
+    Budget { verlauf, log, kurz: .None, kurz_m: 0, origin }
+}
+
+priv fn zeile_lesen(mut verlauf: Map<u64, Verlauf>, mut origin: u64, t: [u8]) fails { Halt } {
+    let marke: u8 = if t.len() >= 2 && t[1] == 32 { t[0] } else { 0 }
+    let rest = if marke == 43 || marke == 42 { t[2..t.len()] } else { t }
+    let .Some(v) = zahlen(rest) else { fail Halt { text: "Zeitbuch beschädigt" } }
+    if marke == 43 {
+        if v.len() != 2 { fail Halt { text: "Zeitnachtrag beschädigt" } }
+        let e = v[1]
+        let da = false
+        let _ = verlauf.modify(v[0]) { mut h =>
+            if h.letzter() is .Some(x) {
+                da = true
+                h.ende(std.num.max(x.b, e))
+            }
+        }
+        if !da { fail Halt { text: "Buchung fehlt" } }
+        origin = std.num.max(origin, e)
+        return
+    }
+    if v.len() != 3 { fail Halt { text: "Zeitbuch beschädigt" } }
+    let start = v[1]
+    let end = v[2]
+    // Gleicher Beginn: Das Fenster wurde mit der tatsächlichen Dauer geschlossen.
+    let zu = false
+    let _ = verlauf.modify(v[0]) { mut h =>
+        if h.letzter() is .Some(x) {
+            if x.a == start && end > start {
+                h.ende(end)
+                zu = true
+            }
+        }
+    }
+    if zu {
+        origin = std.num.max(origin, end)
+        return
+    }
+    if !erlaubt_nach(verlauf, v[0], start, end.saturating_sub(start), marke == 42) {
+        fail Halt { text: "Zeitfolge ungültig" }
+    }
+    origin = std.num.max(origin, start)
+    merken(mut verlauf, v[0], start, end)
+}
+
+priv fn merken(mut verlauf: Map<u64, Verlauf>, m: u64, a: u64, b: u64) {
+    if !verlauf.contains(m) { verlauf.insert(m, Verlauf {}) }
+    let _ = verlauf.modify(m) { mut h => h.push(a, b) }
+}
+
+priv fn erlaubt_nach(verlauf: Map<u64, Verlauf>, m: u64, t: u64, d: u64, bonus: bool) -> bool {
+    if t > std.u64.MAX - d { return false }
+    if d == 0 || d > (if bonus { EXTRA } else { LIMIT }) { return false }
+    let .Some(h) = verlauf.get_view(m) else { return true }
+    let .Some(x) = h.letzter() else { return true }
+    x.b <= t && (bonus || h.used((t + d).saturating_sub(FENSTER)) <= LIMIT - d)
+}
+
+/// Pro Modell läuft höchstens ein Fenster. Im neuen Fenster steigt die Summe
+/// höchstens linear und fällt nie, deshalb genügt die Prüfung an seinem Ende.
+pub fn Budget.allowed(b: Budget, m: u64, t: u64, d: u64, bonus: bool) -> bool {
+    erlaubt_nach(b.verlauf, m, t, d, bonus)
+}
+
+pub fn Budget.fits(b: Budget, m: u64, t: u64, d: u64) -> bool { b.allowed(m, t, d, false) }
+
+priv fn Budget.offen(b: Budget) -> str {
+    if b.kurz is .Some(k) { "${b.kurz_m} ${k.a} ${k.b}\n" } else { "" }
+}
+
+pub fn Budget.flush_pause(mut b: Budget) needs { std.sys.Fs } fails { Halt } {
+    let t = b.offen()
+    b.kurz = .None
+    if t.len() > 0 { d_schreiben(b.log, t)? }
+}
+
+/// Das Fenster endet erst bei `t`. Überziehen zählt mit.
+pub fn Budget.stop(mut b: Budget, m: u64, t: u64) needs { std.sys.Fs } fails { Halt } {
+    b.flush_pause()?
+    let laenger = false
+    if b.verlauf.get_view(m) is .Some(h) {
+        if h.letzter() is .Some(x) { laenger = t > x.b }
+    }
+    if laenger {
+        d_schreiben(b.log, "+ $m $t\n")?
+        let _ = b.verlauf.modify(m) { mut h => h.ende(t) }
+    }
+}
+
+pub fn Budget.pause(mut b: Budget, m: u64, t: u64) needs { std.sys.Fs } fails { Halt } {
+    b.flush_pause()?
+    let v: Option<Lauf> = .None
+    if b.verlauf.get_view(m) is .Some(h) { v = h.letzter() }
+    let .Some(x) = v else { fail Halt { text: "Buchung fehlt" } }
+    let end = std.num.max(t, x.a + 1)
+    if end > x.b { return b.stop(m, end)? }
+    // Bei Abbruch bleibt höchstens das volle Fenster berechnet.
+    if end < x.b {
+        let _ = b.verlauf.modify(m) { mut h => h.ende(end) }
+        b.kurz = .Some(Lauf { a: x.a, b: end, vor: 0 })
+        b.kurz_m = m
+    }
+}
+
+pub fn Budget.book(mut b: Budget, m: u64, t: u64, d: u64, bonus: bool) -> u64 needs { std.sys.Fs } fails { Halt } {
+    if !b.allowed(m, t, d, bonus) { fail Halt { text: "Zeitbudget" } }
+    let end = t + d
+    let marke = if bonus { "* " } else { "" }
+    let offen = b.offen()
+    b.kurz = .None
+    d_schreiben(b.log, "$offen$marke$m $t $end\n")?
+    merken(mut b.verlauf, m, t, end)
+    end
+}
+
+/// Ersetzt die volle Buchung durch die tatsächliche Dauer. Erst nach belegtem Stillstand.
+pub fn Budget.close(mut b: Budget, m: u64, start: u64, end: u64) needs { std.sys.Fs } fails { Halt } {
+    d_schreiben(b.log, "$m $start $end\n")?
+    let _ = b.verlauf.modify(m) { mut h =>
+        if h.letzter() is .Some(x) {
+            if x.a == start { h.ende(end) }
+        }
+    }
+}
+
+/// Größte jetzt mögliche Dauer bis zum Wunsch, 0 ohne Restzeit.
+pub fn Budget.rest(b: Budget, m: u64, t: u64, wunsch: u64) -> u64 {
+    let w = std.num.min(wunsch, LIMIT)
+    if b.fits(m, t, w) { return w }
+    let ja: u64 = 0
+    let nein = w + 1
+    while nein - ja > 1 {
+        let d = ja + (nein - ja) / 2
+        if b.fits(m, t, d) { ja = d } else { nein = d }
+    }
+    ja
+}
+
+/// Zeit, bis diese Dauer wieder möglich ist.
+pub fn Budget.warten(b: Budget, m: u64, t: u64, dauer: u64) -> u64 {
+    let ende: u64 = 0
+    if b.verlauf.get_view(m) is .Some(h) {
+        if h.letzter() is .Some(x) { ende = x.b.saturating_sub(t) }
+    }
+    let nein: u64 = 0
+    let ja = ende + FENSTER
+    while ja - nein > 1 {
+        let w = nein + (ja - nein) / 2
+        if b.fits(m, t + w, dauer) { ja = w } else { nein = w }
+    }
+    ja
+}

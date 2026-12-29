@@ -1,44 +1,12 @@
-//! Isolierte Leistungs- und Ausfallprobe. Keine Modellaufrufe.
-use gpuschlopf::{home, now, Client, Plan};
+//! Ausfallprobe an der echten Programmdatei: Dienstneustart und Clientabbruch. Keine Modellaufrufe.
+use gpuschlopf::{home, now, Client};
 use std::{
-    hint::black_box,
     io,
     path::Path,
     process::{Child, Command},
     thread,
     time::{Duration, Instant},
 };
-fn stats(name: &str, v: &mut [u128], target: u128) -> u128 {
-    v.sort_unstable();
-    let p99 = v[(v.len() * 99).div_ceil(100) - 1];
-    let median = v[v.len() / 2];
-    println!("{name} · n={} · Median {median} ns · p99 {p99} ns", v.len());
-    if target > 0 {
-        println!(
-            "Ziel {target} ns · {}",
-            if p99 <= target {
-                "erreicht"
-            } else {
-                "verfehlt"
-            }
-        )
-    }
-    median
-}
-fn plan() {
-    let mut p = Plan::default();
-    for id in 1..=1000 {
-        p.submit(id, [2, 0, 500, id, 500, 10, u64::from(id == 998), 0], 1)
-    }
-    let mut times = Vec::with_capacity(10000);
-    for _ in 0..10000 {
-        let t = Instant::now();
-        let selected = black_box(&p).first(1, 2048, black_box(&[1, 2]));
-        times.push(t.elapsed().as_nanos());
-        assert_eq!(selected, Some(998))
-    }
-    stats("Auswahl aus 1000", &mut times, 10000);
-}
 struct Server(Child);
 impl Drop for Server {
     fn drop(&mut self) {
@@ -72,49 +40,11 @@ fn start(exe: &Path, root: &Path) -> io::Result<(Server, Client)> {
 fn probe(exe: &Path, root: &Path) -> io::Result<()> {
     let (server, mut c) = start(exe, root)?;
     let dir = root.join(".gpuschlopf");
-    let mut status = Vec::with_capacity(10000);
-    for _ in 0..10000 {
-        let t = Instant::now();
-        let s = black_box(c.snapshot());
-        status.push(t.elapsed().as_nanos());
-        assert!(s.is_some())
-    }
-    let fast = stats("Lagebild", &mut status, 1000);
-    let mut fresh = Vec::new();
-    for _ in 0..100 {
-        let t = Instant::now();
-        c.refresh()?;
-        fresh.push(t.elapsed().as_nanos())
-    }
-    let slow = stats("Frische Treibermessung", &mut fresh, 0);
-    println!(
-        "Medianunterschied frisch gegenüber vorhandener Messung {:.6} ms",
-        (slow as f64 - fast as f64) / 1e6
-    );
-    let mut grants = Vec::new();
-    let mut sync = Vec::new();
-    let mut rest = Vec::new();
-    let mut total = Vec::new();
-    for i in 1..=500 {
-        let t = Instant::now();
-        let r = c.reserve(0, 1, i, 1)?;
-        let elapsed = t.elapsed().as_nanos();
-        grants.push(elapsed);
-        sync.push(r[7] as u128);
-        rest.push(elapsed.saturating_sub(r[7] as u128));
-        assert_eq!(r[0], 0);
+    c.refresh()?;
+    for i in 1..=50 {
+        assert_eq!(c.reserve(0, 1, i, 1)?[0], 0);
         assert_eq!(c.release()?[0], 0);
-        total.push(t.elapsed().as_nanos());
     }
-    stats(
-        "Anfrage bis Zusage einschließlich Buchführung",
-        &mut grants,
-        100000,
-    );
-    stats("Davon Zeitbuch und Zusagedatei", &mut sync, 0);
-    stats("Übrige Anfragezeit", &mut rest, 0);
-    stats("Zusage und Freigabe", &mut total, 100000);
-    println!("Für 1 Prozent Verwaltung bei 10 ms Arbeit mindestens {} Aufträge je Stapel (rechnerisch bei p99)",total[494].div_ceil(100000));
     let s = c.snapshot().unwrap();
     let row = s[2..]
         .as_chunks::<6>()
@@ -176,13 +106,12 @@ fn main() -> io::Result<()> {
         thread::sleep(Duration::from_secs(30));
         return Ok(());
     }
-    plan();
-    if let [exe] = &args[..] {
-        let dir = std::env::temp_dir().join(format!("gpu-probe-{}-{}", std::process::id(), now()));
-        std::fs::create_dir(&dir)?;
-        let result = probe(Path::new(exe), &dir);
-        let _ = std::fs::remove_dir_all(dir);
-        result?
-    }
-    Ok(())
+    let [exe] = &args[..] else {
+        return Err(io::Error::other("Pfad zu gpuschlopf angeben"));
+    };
+    let dir = std::env::temp_dir().join(format!("gpu-probe-{}-{}", std::process::id(), now()));
+    std::fs::create_dir(&dir)?;
+    let result = probe(Path::new(exe), &dir);
+    let _ = std::fs::remove_dir_all(dir);
+    result
 }

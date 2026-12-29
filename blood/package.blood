@@ -1,0 +1,27 @@
+Package {
+    name: "gpuschlopf"
+    version: "0.21.0"
+    entry: "gpuschlopf.main"
+    toolchain: "0.0.26"
+    ffi: Ffi {
+        symbols: [
+            "@indirect"
+            // Windows: Prozesse und Jobs
+            "OpenProcess", "GetProcessTimes", "WaitForSingleObject", "CloseHandle", "DuplicateHandle"
+            "CreateJobObjectW", "OpenJobObjectW", "AssignProcessToJobObject", "IsProcessInJob"
+            "QueryInformationJobObject", "CreateToolhelp32Snapshot", "Process32FirstW", "Process32NextW"
+            "QueryFullProcessImageNameW", "GetSystemDirectoryW", "GetLastError"
+            // Windows: Anmeldesitzung
+            "ProcessIdToSessionId", "WTSQuerySessionInformationW", "WTSFreeMemory", "ReadProcessMemory"
+            // Windows: Leitung und Lagebild
+            "CreateNamedPipeW", "ConnectNamedPipe", "ReadFile", "WriteFile", "CreateFileW"
+            "CreateFileMappingW", "MapViewOfFile", "RtlMoveMemory"
+            // Windows: Treiber und Hardware
+            "LoadLibraryExW", "GetProcAddress", "CreateDXGIFactory1", "GetLogicalProcessorInformationEx"
+            "GlobalMemoryStatusEx", "IsProcessorFeaturePresent", "RegGetValueW"
+            // Linux
+            "socket", "bind", "listen", "accept4", "recv", "send", "close", "connect", "dlopen", "dlsym"
+        ]
+        windows: Link { libs: ["wtsapi32", "dxgi", "advapi32"] }
+    }
+}

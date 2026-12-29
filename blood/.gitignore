@@ -1,0 +1,7 @@
+.blood/
+*.dll
+*.so
+*.lib
+*.exp
+*.pdb
+*.obj

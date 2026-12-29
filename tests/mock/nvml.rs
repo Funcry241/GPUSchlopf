@@ -42,6 +42,14 @@ pub unsafe extern "C" fn nvmlSystemGetDriverVersion(s: *mut u8, len: u32) -> u32
 pub unsafe extern "C" fn nvmlDeviceGetName(h: Device, s: *mut u8, len: u32) -> u32 {
     text(s, len, [b"Test A\0", b"Test B\0"][index(h)])
 }
+#[no_mangle]
+pub unsafe extern "C" fn nvmlDeviceGetUUID(h: Device, s: *mut u8, len: u32) -> u32 {
+    let id = [
+        b"GPU-00000000-0000-0000-0000-00000000000a\0",
+        b"GPU-00000000-0000-0000-0000-00000000000b\0",
+    ];
+    text(s, len, id[index(h)])
+}
 #[repr(C)]
 pub struct Pci {
     old: [u8; 16],

@@ -1,0 +1,155 @@
+/// GpuSchlopf. Ohne Argument die Anzeige, `--dienst` für die Vergabe,
+/// `--status-v1 CLIENT [AUFTRAG]` und `--bilanz` als Abfragen.
+namespace gpuschlopf
+
+/// Treibersitzung als Sensor des Dienstes.
+priv layer Treiber(s: view Sitzung): Sensor needs { Nvml, std.sys.Clock } {
+    fn messen() -> Vec<Card> { s.karten_lesen() }
+}
+
+priv fn heim() -> str needs { std.sys.Env } {
+    let name = if std.os.target() == .Windows { "LOCALAPPDATA" } else { "HOME" }
+    let .Some(h) = std.sys.Env.var(name) else { return "" }
+    if h.len() == 0 { "" } else { "$h/.gpuschlopf" }
+}
+
+priv fn sagen(t: str) needs { std.sys.Stdio, std.sys.Process } {
+    let r = try std.sys.Stdio.write_out(t)
+    if r is .Err(_) { std.sys.Process.exit(1) }
+}
+
+/// Fragt den Dienst. Ein eigener Faden beendet das Programm, wenn die Antwort
+/// ausbleibt, denn eine Pipe kennt keine Lesefrist.
+priv fn abfrage(bilanz_gefragt: bool) -> u8 needs { Netz, Sys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Threads } {
+    let frist = std.sys.Thread.spawn(3000i64) { move ms =>
+        std.sys.Clock.sleep(std.time.millis(ms))
+        std.sys.Stdio.eprintln("Keine bestätigte TENTAKEL-Antwort. Status klären.")
+        std.sys.Process.exit(1)
+    }
+    let r = try { if bilanz_gefragt { bilanz(heim())? } else { status_fragen()? } }
+    match r {
+        .Ok(t) => {
+            sagen(t)
+            std.sys.Process.exit(0)
+        }
+        .Err(e) => {
+            std.sys.Stdio.eprintln(e.text)
+            std.sys.Process.exit(1)
+        }
+    }
+    if move frist is .Ok(t) { std.sys.Thread.join(move t) }
+    1
+}
+
+priv fn status_fragen() -> str needs { Netz, Sys, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Halt } {
+    let .Some(client) = zahl(std.bytes.of_str(std.sys.Env.arg(1) ?? "")) else {
+        fail Halt { text: "--status-v1 CLIENT_ID [AUFTRAG_ID]" }
+    }
+    let auftrag: Option<u64> = .None
+    if std.sys.Env.arg(2) is .Some(b) {
+        auftrag = zahl(std.bytes.of_str(b))
+        if auftrag is .None || std.sys.Env.arg(3) is .Some(_) { fail Halt { text: "--status-v1 CLIENT_ID [AUFTRAG_ID]" } }
+    }
+    "${status_v1(heim(), client, auftrag)?}\n"
+}
+
+/// Nächste Eingabezeile, `None` am Ende der Eingabe.
+priv fn eingabe(mut puffer: std.bytes.Bytes) -> Option<str> needs { std.sys.Stdio } {
+    while true {
+        let b = puffer.view_of()
+        for i in 0u64..b.len() {
+            if b[i] == 10 {
+                let t = text_aus(b[0..i])
+                puffer.consume(i + 1)
+                return .Some(std.text.trim(t))
+            }
+        }
+        let n = std.sys.Stdio.read_in(mut puffer) catch { _ => 0 }
+        if n == 0 { return .None }
+    }
+    .None
+}
+
+priv fn anzeige() -> u8 needs { Nvml, Lader, Technik, Com, Sys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+    let start = std.sys.Clock.now()
+    let offen = try Sitzung.open()
+    let t = std.sys.Clock.now()
+    let out = "GpuSchlopf r21 · 0.21.0 · Blood · "
+    out.push(if std.os.target() == .Windows { "windows" } else { "linux" })
+    out.push(" x86_64\n${rechner()}Rechnerdaten: ${dauer(std.sys.Clock.now() - t)}\n")
+    let s = match move offen {
+        .Ok(s) => move s,
+        .Err(e) => {
+            sagen("${out}NVML nicht verfügbar: ${e.text}\nDauer: ${zeit((std.sys.Clock.now() - start) / 1000)}\n")
+            return 1
+        }
+    }
+    let gemessen = std.sys.Clock.now()
+    s.lesen(true)
+    out.push("NVML Laden: ${dauer(s.laden_ns)} | Init: ${dauer(s.init_ns)} | Sensoren: ${dauer(std.sys.Clock.now() - gemessen)}\n")
+    out.push("Eingabetaste aktualisiert · q beendet · – = nicht verfügbar\n")
+    let buch = Vormerkungen {}
+    let puffer = std.bytes.Bytes.new()
+    let erstmals = true
+    let befehl = ""
+    let beginn = start
+    while true {
+        let alter = std.sys.Clock.now() - gemessen
+        let alt = !erstmals && befehl.len() == 0 && s.vollstaendig() && alter < 250_000_000
+        if !alt && !erstmals {
+            gemessen = std.sys.Clock.now()
+            s.lesen(true)
+        }
+        out.push(if alt { "Zwischenspeicher · Alter ${alter / 1_000_000} ms\n" } else { "Frische Abfrage\n" })
+        if befehl.len() > 0 {
+            let antwort = buch.auftrag(befehl) { bus =>
+                let r: Option<u64> = .None
+                for g in s.karten { if g.bus == bus { if g.frei is .Some(f) { r = .Some(f >> 20) } } }
+                r
+            }
+            out.push("$antwort\n")
+        }
+        s.zeigen(mut out, erstmals)
+        buch.zeigen(mut out)
+        if !s.vollstaendig() { out.push("Unvollständige Messung\n") }
+        out.push("Dauer bis Ausgabe: ${zeit((std.sys.Clock.now() - beginn) / 1000)}\n")
+        let t = std.sys.Clock.now()
+        sagen(out)
+        let n = std.sys.Clock.now()
+        sagen("Ausgabe: ${dauer(n - t)} | Fertig: ${zeit((n - beginn) / 1000)}\n")
+        out = ""
+        erstmals = false
+        let .Some(z) = eingabe(mut puffer) else { break }
+        if z == "q" || z == "Q" { break }
+        befehl = z
+        beginn = std.sys.Clock.now()
+    }
+    let gut = s.vollstaendig()
+    Sitzung.zu(move s)
+    if gut { 0 } else { 1 }
+}
+
+pub fn main() -> u8 needs { std.sys.Threads } {
+    provide { std.sys.Host, std.Unsafe } {
+        provide { Sys, Netz, Lader, Technik, Nvml, Com } {
+            let a = std.sys.Env.arg(0) ?? ""
+            if a == "--dienst" {
+                let s = Sitzung.open() catch {
+                    e => {
+                        std.sys.Stdio.eprintln(e.text)
+                        return 2
+                    }
+                }
+                let dir = heim()
+                if dir.len() == 0 {
+                    std.sys.Stdio.eprintln("Benutzerverzeichnis fehlt")
+                    return 4
+                }
+                let e = provide { Treiber(s) } { dienst(dir) }
+                std.sys.Stdio.eprintln(e.text)
+                return e.code
+            }
+            if a == "--status-v1" { abfrage(false) } else if a == "--bilanz" { abfrage(true) } else { anzeige() }
+        }
+    }
+}

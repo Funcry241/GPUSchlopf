@@ -1,0 +1,313 @@
+/// Protokoll 4: Speicher für einen getrennten Modellprozess, Rechenzeit je Schritt.
+/// Frei wird ein Platz durch das geprüfte Ende dieses Prozesses, nie durch einen Messwert.
+namespace gpuschlopf
+
+@derive(Copy)
+pub struct Platz {
+    bus: u64 = 0
+    /// Kennung der Karte, nur für die aktive Leitung. Nach einem Neustart gibt
+    /// es keine Ausführungsrechte.
+    hoch: u64 = 0
+    tief: u64 = 0
+    mib: u64 = 0
+    pid: u64 = 0
+    start: u64 = 0
+    /// Modell des offenen Rechenfensters, 0 ohne Fenster.
+    modell: u64 = 0
+    seit: u64 = 0
+    /// Beginn nach der Systemuhr. Nur um Rechnen während eines Dienstausfalls zu zählen.
+    uhr: u64 = 0
+    getrennt: bool = false
+    angemeldet: u64 = 0
+    halten_bis: Option<u64> = .None
+}
+
+priv fn platz_zeile(mut out: Vec<u8>, id: u64, p: Platz) {
+    anhaengen(mut out, [id, p.bus, p.mib, p.pid, p.start, p.modell, p.seit, p.uhr])
+}
+
+priv fn plaetze_laden(dir: str) -> Map<u64, Platz> needs { std.sys.Fs } fails { Halt } {
+    let plaetze: Map<u64, Platz> = Map.new()
+    // Einträge aus dem ersten Entwurf von Protokoll 4 übernehmen.
+    for e in d_liste(dir)? {
+        let .Some(key) = nach(e.name, "platz-") else { continue }
+        let .Some(id) = zahl(key) else { fail Halt { text: "Ungültige Platzkennung" } }
+        let .Some(v) = zahlen(d_lesen("$dir/${e.name}")?) else { fail Halt { text: "Unvollständiger Platz" } }
+        if v.len() != 7 || v[2] > 0xFFFF_FFFF { fail Halt { text: "Unvollständiger Platz" } }
+        plaetze.insert(id, Platz {
+            bus: v[0], mib: v[1], pid: v[2], start: v[3], modell: v[4], seit: v[5], uhr: v[6], getrennt: true
+        })
+    }
+    let pfad = "$dir/platzbuch"
+    if d_da(pfad)? {
+        let b = d_lesen(pfad)?
+        // Erst nach vollständigem Schreiben geht die Antwort an den Client.
+        for i in 0u64..b.len() / 64 {
+            let r = zeile(b, i * 64)
+            if r[0] == 0 { fail Halt { text: "Ungültige Platzkennung" } }
+            if (r[1] | r[2] | r[3] | r[4] | r[5] | r[6] | r[7]) == 0 {
+                let _ = plaetze.remove(r[0])
+                continue
+            }
+            if r[1] == 0 || r[2] == 0 || r[3] == 0 || r[3] > 0xFFFF_FFFF { fail Halt { text: "Platzbuch beschädigt" } }
+            plaetze.insert(r[0], Platz {
+                bus: r[1], mib: r[2], pid: r[3], start: r[4], modell: r[5], seit: r[6], uhr: r[7], getrennt: true
+            })
+        }
+    }
+    plaetze
+}
+
+/// Je Kennung bleibt beim Start nur der letzte Zustand übrig.
+priv fn platzbuch_kuerzen(dir: str, plaetze: Map<u64, Platz>) needs { std.sys.Fs } fails { Halt } {
+    let out: Vec<u8> = []
+    for id in plaetze.keys_view() {
+        if plaetze.get_view(id) is .Some(p) { platz_zeile(mut out, id, p) }
+    }
+    d_ersetzen("$dir/platzbuch", out)?
+    alte_weg(dir, "platz-")?
+}
+
+fn Buch.platz_von(b: Buch, id: u64) -> Option<Platz> {
+    if b.plaetze.get_view(id) is .Some(p) { return .Some(p.to_owned()) }
+    .None
+}
+
+fn Buch.platz_sichern(mut b: Buch, id: u64, p: Platz) needs { std.sys.Fs } fails { Halt } {
+    let out: Vec<u8> = []
+    platz_zeile(mut out, id, p)
+    d_schreiben(b.platzbuch, out)?
+    b.plaetze.insert(id, p)
+}
+
+fn Buch.baum_weg(mut b: Buch, id: u64) needs { Sys } {
+    if b.baeume.remove(id) is .Some(t) { t.zu() }
+}
+
+fn Buch.platz_entfernen(mut b: Buch, id: u64) needs { std.sys.Fs, Sys } fails { Halt } {
+    if b.platz_von(id) is .Some(p) {
+        if p.pid != 0 {
+            let out: Vec<u8> = []
+            platz_zeile(mut out, id, Platz {})
+            d_schreiben(b.platzbuch, out)?
+            sitzung_entfernen(b.dir, id, p.pid, p.start)
+        }
+    }
+    let _ = b.plaetze.remove(id)
+    b.baum_weg(id)
+}
+
+/// Schließt ein offenes Fenster und berechnet die tatsächliche Dauer, auch Überziehen.
+fn Buch.fenster_zu(mut b: Buch, mut p: Platz, stamp: u64) -> u64 needs { std.sys.Fs } fails { Halt } {
+    if p.modell == 0 { return 0 }
+    let ende = std.num.max(stamp, p.seit.saturating_add(1))
+    b.budget.close(p.modell, p.seit, ende)?
+    p.modell = 0
+    ende - p.seit
+}
+
+/// Ein offenes Fenster sperrt sein Modell auch nach Ablauf der Zusage.
+fn Buch.rechnet(b: Buch, modell: u64) -> bool {
+    for p in b.plaetze.values_view() { if p.modell == modell { return true } }
+    false
+}
+
+/// Lief beim Neustart noch ein Fenster, zählt die Zeit seit seinem Beginn weiter.
+fn Buch.platz_nachholen(mut b: Buch) needs { std.sys.Fs, std.sys.Clock, Sys } fails { Halt } {
+    let ids = b.plaetze.keys()
+    for id in ids {
+        let .Some(p) = b.platz_von(id) else { continue }
+        if Baum.wieder(p.pid, p.start) is .Some(t) { b.baeume.insert(id, t) }
+        if p.modell != 0 {
+            let ende = p.seit.saturating_add(jetzt().saturating_sub(p.uhr))
+            b.budget.stop(p.modell, ende)?
+            b.budget.origin = std.num.max(b.budget.origin, ende)
+        }
+    }
+    for id in ids {
+        let .Some(p) = b.platz_von(id) else { continue }
+        // Die Zeit bis zum Wiederanlauf ist oben vorsichtig nachgebucht.
+        if !b.baeume.contains(id) && !p.lebt() && sitzung_gewechselt(b.dir, id, p.pid, p.start) {
+            b.platz_entfernen(id)?
+        }
+    }
+}
+
+fn Platz.lebt(p: Platz) -> bool needs { std.sys.Fs, Sys } { p.pid != 0 && lebt(p.pid, p.start) }
+
+/// Prozesse, deren Ende der Dienst abwarten muss.
+pub fn Buch.besitzer(b: Buch) -> Vec<u64> { b.baeume.keys() }
+
+pub fn Buch.baum(b: Buch, id: u64) -> Option<Baum> {
+    if b.baeume.get_view(id) is .Some(t) { return .Some(t.to_owned()) }
+    .None
+}
+
+/// Belegt leer. Ohne Baum gibt es keinen Beleg.
+fn Buch.leer(b: Buch, id: u64) -> bool needs { std.sys.Fs, Sys } {
+    if b.baum(id) is .Some(t) { t.leer() } else { false }
+}
+
+/// Belegt am Leben. Ohne Baum gibt es keinen Beleg.
+fn Buch.am_leben(b: Buch, id: u64) -> bool needs { std.sys.Fs, Sys } {
+    if b.baum(id) is .Some(t) { !t.leer() } else { false }
+}
+
+fn Buch.platz_abgleichen(mut b: Buch, stamp: u64) needs { std.sys.Fs, Sys } fails { Halt } {
+    for id in b.plaetze.keys() { b.beendet(id, stamp)? }
+}
+
+fn Buch.beendet(mut b: Buch, id: u64, stamp: u64) needs { std.sys.Fs, Sys } fails { Halt } {
+    let .Some(p) = b.platz_von(id) else { return }
+    if p.pid == 0 || !b.leer(id) { return }
+    let _ = b.fenster_zu(mut p, stamp)?
+    b.platz_entfernen(id)?
+    if !p.getrennt {
+        // Der verbundene Client darf einen Ersatzprozess melden.
+        p.pid = 0
+        b.plaetze.insert(id, p)
+    }
+}
+
+fn Buch.platz(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64) -> [u64; 8] needs { std.sys.Fs, std.sys.Clock, Sys } fails { Halt } {
+    let op = f[0]
+    if op == 10 { return b.platz_suchen(id, f, cards, stamp) }
+    if op == 14 {
+        b.beendet(id, stamp)?
+        return NULL
+    }
+    let .Some(p) = b.platz_von(id) else { return code(1) }
+    let antwort = NULL
+    if op == 0 {
+        if p.pid == 0 {
+            b.platz_entfernen(id)?
+        } else {
+            p.getrennt = true
+            b.plaetze.insert(id, p)
+        }
+        return antwort
+    }
+    if op == 11 {
+        let pid = f[1]
+        if pid > 0xFFFF_FFFF || p.modell != 0 || (p.pid != 0 && !b.leer(id)) { return code(1) }
+        for x in b.plaetze.values_view() { if x.pid == pid { return code(1) } }
+        let .Laeuft { seit } = prozess(pid) else { return code(1) }
+        let .Some(t) = Baum.neu(pid, seit) else { return code(1) }
+        b.baum_weg(id)
+        b.baeume.insert(id, t)
+        p.pid = pid
+        p.start = seit
+        sitzung_merken(b.dir, id, pid, seit)
+        p.angemeldet = stamp
+        p.halten_bis = .None
+        antwort[1] = seit
+    } else if op == 12 {
+        let modell = f[1]
+        let wunsch = f[2]
+        let mindest = f[3]
+        if modell == 0 || mindest == 0 || mindest > std.num.min(wunsch, LIMIT) { return code(1) }
+        if p.modell != 0 || !p.lebt() { return code(1) }
+        // Ein nur bereitgehaltenes Modell rechnet nicht und sperrt niemanden.
+        if b.rechnet(modell) { return code(2) }
+        for z in b.items.values_view() { if z.model == modell && z.lage != .Warm { return code(2) } }
+        let karte: Option<Card> = .None
+        for c in cards { if c.bus == p.bus && karte is .None { karte = .Some(c) } }
+        let .Some(c) = karte else { return code(4) }
+        let halten = p.halten_bis ?? stamp.saturating_add(
+            std.num.max(std.num.min(stamp.saturating_sub(p.angemeldet).saturating_mul(5), 180_000), 20_000))
+        if heiss(c) || (stamp >= halten && b.plan.pressure(p.bus, stamp)) || b.plan.must_yield(p.bus, modell, stamp) {
+            return code(4)
+        }
+        // Kurze Schritte begrenzen auch im Grundbudget die Reaktionszeit.
+        // Bestehende Clients mit längeren Mindestfristen respektieren.
+        if mindest <= EXTRA && c.temp is .Some(_) { wunsch = std.num.min(wunsch, EXTRA) }
+        let zeit = b.budget.rest(modell, stamp, wunsch)
+        let kurz = std.num.min(wunsch, EXTRA)
+        let bonus = zeit < mindest && mindest <= EXTRA && b.frei(c, id, stamp) && b.budget.allowed(modell, stamp, kurz, true)
+        if bonus { zeit = kurz }
+        if zeit < mindest {
+            if b.plan.waiting_on(p.bus, stamp, id) { return code(4) }
+            return [3, b.budget.warten(modell, stamp, mindest), 0, 0, 0, 0, 0, 0]
+        }
+        // Erst das volle Fenster buchen, dann rechnen. Ein Absturz dazwischen
+        // kostet Rechenzeit, schenkt aber keine.
+        antwort[2] = b.budget.book(modell, stamp, zeit, bonus)?
+        b.plan.grant(id, p.bus, modell)
+        if bonus { b.plan.zusatz(p.bus, zeit) }
+        p.halten_bis = .Some(halten)
+        antwort[1] = zeit
+        p.modell = modell
+        p.seit = stamp
+        p.uhr = jetzt()
+    } else if op == 13 && p.modell != 0 {
+        antwort[1] = b.fenster_zu(mut p, stamp)?
+    } else {
+        return code(1)
+    }
+    b.platz_sichern(id, p)?
+    antwort
+}
+
+fn Buch.platz_suchen(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64) -> [u64; 8] {
+    let groesste = std.num.max(f[2], std.num.max(f[3], f[4]))
+    if f[7] > 300_000 || (f[7] != 0 && (f[5] == 0 || f[6] == 0)) || b.plaetze.contains(id) || groesste == 0 {
+        return code(1)
+    }
+    // Alte Clients liefern nur Größen. Gleiche anonyme Wünsche sind dann nicht
+    // unterscheidbar. Neue Clients liefern Modell und Projekt.
+    let key: (u64, u64) = if f[5] == 0 && f[6] == 0 { (0, groesste) } else { (f[5], f[6]) }
+    let vorrang = false
+    for wahl in 0u64..3 {
+        let mib = f[2 + wahl]
+        if mib == 0 { continue }
+        let beste: Option<Card> = .None
+        for c in cards {
+            if c.bus == 0 || (c.hoch | c.tief) == 0 || (f[1] != 0 && c.bus != f[1]) { continue }
+            if b.plan.first_place(c.bus, stamp) is .Some(k) { if k.0 != key.0 || k.1 != key.1 { continue } }
+            if c.free.saturating_sub(b.pending(c.bus)) < mib.saturating_add(reserve(c)) { continue }
+            if heiss(c) || b.plan.must_yield(c.bus, 0, stamp) {
+                vorrang = true
+                continue
+            }
+            if beste is .Some(x) {
+                let r = (if c.display { 1u64 } else { 0 }, c.load, std.u64.MAX - c.free, 0u64)
+                if !vor(r, (if x.display { 1u64 } else { 0 }, x.load, std.u64.MAX - x.free, 0u64)) { continue }
+            }
+            beste = .Some(c)
+        }
+        if beste is .Some(c) {
+            b.plan.served(key)
+            // Ohne gemeldeten Prozess gibt es keine Rechenzeit. Deshalb genügt bis
+            // dahin das Buch im Speicher, eine Datei entsteht erst mit ihm.
+            b.plaetze.insert(id, Platz { bus: c.bus, hoch: c.hoch, tief: c.tief, mib })
+            return [0, c.bus, mib, wahl, c.hoch, c.tief, c.free, 0]
+        }
+    }
+    // Erst nach Prüfung sämtlicher Größen und Ausweichkarten Druck melden.
+    // Eine Anfrage benötigt nur eine Karte. Nur dort Platz schaffen.
+    for wahl in 0u64..3 {
+        let mib = f[2 + wahl]
+        if mib == 0 { continue }
+        let ziel: Option<Card> = .None
+        for c in cards {
+            if c.bus == 0 || (c.hoch | c.tief) == 0 || (f[1] != 0 && c.bus != f[1]) || heiss(c) { continue }
+            if mib > c.total.saturating_sub(reserve(c)) { continue }
+            if !b.plan.pressure(c.bus, stamp) && !b.belegt(c.bus) { continue }
+            if ziel is .Some(x) {
+                if x.display == c.display { if x.bus <= c.bus { continue } } else if c.display { continue }
+            }
+            ziel = .Some(c)
+        }
+        if ziel is .Some(c) {
+            b.plan.blocked(c.bus, key, stamp, f[7])
+            break
+        }
+    }
+    code(if vorrang { 4 } else { 2 })
+}
+
+fn Buch.belegt(b: Buch, bus: u64) -> bool {
+    for z in b.items.values_view() { if z.bus == bus { return true } }
+    for p in b.plaetze.values_view() { if p.bus == bus { return true } }
+    false
+}

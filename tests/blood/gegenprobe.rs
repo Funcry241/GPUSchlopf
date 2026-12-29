@@ -1,53 +1,28 @@
-// Wird ausschließlich in der temporären Testkopie im Modul tentakel::tests geladen.
+// Grenzfälle aus den Blood-Modellen am Blood-Dienst, geladen von tests/tentakel.rs.
 // Die simulierte Messung wird von Hand zugestellt. Kein Treiberzugriff.
 use super::*;
-
-fn test_core(d: &Dir, sensor: mpsc::SyncSender<()>) -> Core {
-    Core {
-        sensor,
-        book: d.book(),
-        map: MmapMut::map_anon(SIZE).unwrap(),
-        cards: vec![CARD],
-        stamp: now(),
-        voraus: false,
-        sampled: None,
-        pending: Vec::new(),
-        failed: false,
-    }
-}
 
 #[test]
 fn sperre_gegen_ausstehende_platzanfrage_mit_neustart() {
     for sperre_zuerst in [true, false] {
         let d = Dir::new();
-        let (sensor, messung) = mpsc::sync_channel(1);
-        let mut c = test_core(&d, sensor);
-        let (ack, antwort) = mpsc::sync_channel(1);
-        assert_eq!(ask(&mut c.book).auftragsstatus, Some("unbekannt"));
-        assert_eq!(c.request(111, BEGIN, &ack).unwrap(), None);
-        messung.try_recv().unwrap();
+        let (dienst, beginne, weiter) = gebremst(&d);
+        let mut a = line(&d);
+        let mut c = line(&d);
+        let platz = thread::spawn(move || a.aufruf(BEGIN).unwrap()[0]);
+        beginne.recv_timeout(FRIST).unwrap();
 
         // 21 wartet auf die Karte. Eine andere Arbeitsleitung kann mit 27
-        // vor oder nach dem Messergebnis eintreffen, unabhängig vom Threadplan.
-        let sperre = |c: &mut Core| c.request(222, SEAL, &ack).unwrap().unwrap()[0];
+        // vor oder nach dem Messergebnis eintreffen.
         if sperre_zuerst {
-            assert_eq!(sperre(&mut c), 0);
+            assert_eq!(c.aufruf(SEAL).unwrap()[0], 0);
         }
-        c.measured(now(), Instant::now(), vec![CARD]).unwrap();
+        weiter.send(CARD.free).unwrap();
+        assert_eq!(platz.join().unwrap(), if sperre_zuerst { 5 } else { 0 });
         if !sperre_zuerst {
-            assert_eq!(sperre(&mut c), 5);
+            assert_eq!(c.aufruf(SEAL).unwrap()[0], 5);
         }
-        let code = antwort.try_recv().unwrap()[0];
-        let status = ask(&mut c.book).auftragsstatus;
-        if sperre_zuerst {
-            assert_eq!(
-                (code, status, c.book.pending(1)),
-                (5, Some("nicht_angenommen"), 0)
-            );
-        } else {
-            assert_eq!((code, status, c.book.pending(1)), (0, Some("wartet"), 6000));
-        }
-        drop(c);
+        drop(dienst);
 
         // Vor dem ersten Zeitfenster verfällt beim Neustart nur der Platz.
         let mut b = d.book();

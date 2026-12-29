@@ -1,0 +1,165 @@
+/// Steuerleitung und Lagebild. Unter Windows eine benannte Pipe, unter Linux
+/// ein abstrakter Unix-Socket. Beide tragen Rahmen zu 64 Bytes.
+namespace gpuschlopf
+
+pub shareable extern service Netz {
+    @target(os: "windows") fn pipe(@ptr name: [u16], auf: u32, art: u32, zahl: u32, aus: u32, ein: u32, frist: u32, sicher: Option<Griff>) -> u64 = "CreateNamedPipeW"
+    @target(os: "windows") fn pipe_warten(h: u64, ov: Option<Griff>) -> i32 = "ConnectNamedPipe"
+    @target(os: "windows") fn lesen(h: Option<Griff>, @ptr mut b: [u8], n: u32, mut da: u32, ov: Option<Griff>) -> i32 = "ReadFile"
+    @target(os: "windows") fn schreiben(h: Option<Griff>, @ptr b: [u64], n: u32, mut weg: u32, ov: Option<Griff>) -> i32 = "WriteFile"
+    @target(os: "windows") fn datei(@ptr name: [u16], recht: u32, teilen: u32, sicher: Option<Griff>, wie: u32, art: u32, vorlage: u64) -> u64 = "CreateFileW"
+    @target(os: "windows") fn abbildung(h: u64, sicher: Option<Griff>, schutz: u32, hoch: u32, tief: u32, name: Option<Griff>) -> u64 = "CreateFileMappingW"
+    @target(os: "windows") fn einblenden(m: u64, recht: u32, hoch: u32, tief: u32, n: u64) -> Option<Griff> = "MapViewOfFile"
+    @target(os: "windows") fn kopieren(nach: u64, @ptr von: [u64], n: u64) = "RtlMoveMemory"
+    @target(os: "linux") fn socket(a: i32, b: i32, c: i32) -> i32 = "socket"
+    @target(os: "linux") fn bind(s: i32, @ptr adr: [u8], n: u32) -> i32 = "bind"
+    @target(os: "linux") fn connect(s: i32, @ptr adr: [u8], n: u32) -> i32 = "connect"
+    @target(os: "linux") fn listen(s: i32, n: i32) -> i32 = "listen"
+    @target(os: "linux") fn accept(s: i32, a: Option<Griff>, n: Option<Griff>, wie: i32) -> i32 = "accept4"
+    @target(os: "linux") fn recv(s: i32, @ptr mut b: [u64], n: u64, wie: i32) -> i64 = "recv"
+    @target(os: "linux") fn send(s: i32, @ptr b: [u64], n: u64, wie: i32) -> i64 = "send"
+    @target(os: "linux") fn close(s: i32) -> i32 = "close"
+}
+
+/// Horchender Anschluss. Unter Windows die nächste freie Pipe-Instanz, 0 bei Fehler.
+priv fn pipe_neu(name: [u16], erste: bool) -> u64 needs { Netz } {
+    if std.os.target() != .Windows { return 0 }
+    // Beide Richtungen, bytweise, nur vom eigenen Rechner.
+    let h = Netz.pipe(name, if erste { 0x0008_0003 } else { 3 }, 8, 255, 4096, 4096, 0, .None)
+    if h == std.u64.MAX { 0 } else { h }
+}
+
+pub fn horchen(name: str) -> u64 needs { Netz } {
+    if std.os.target() == .Windows { return pipe_neu(breit("\\\\.\\pipe\\$name"), true) }
+    let s = Netz.socket(1, 0x80001, 0)
+    if s < 0 { return 0 }
+    let adr: Vec<u8> = [1, 0, 0]
+    adr.push_str(name)
+    if Netz.bind(s, adr, adr.len().to_u32()) != 0 || Netz.listen(s, 128) != 0 { return 0 }
+    s.to_u64()
+}
+
+/// Verbindet zum Dienst unter `name`, 0 wenn keiner antwortet.
+pub fn anwaehlen(name: str) -> u64 needs { Netz, Sys, std.sys.Clock } {
+    if std.os.target() == .Windows {
+        for _ in 0u64..20 {
+            let h = Netz.datei(breit("\\\\.\\pipe\\$name"), 0xC000_0000, 0, .None, 3, 0, 0)
+            if h != std.u64.MAX { return h }
+            // 231: Alle Instanzen sind gerade vergeben.
+            if Sys.last_error() != 231 { return 0 }
+            std.sys.Clock.sleep(std.time.millis(10))
+        }
+        return 0
+    }
+    let s = Netz.socket(1, 0x80001, 0)
+    if s < 0 { return 0 }
+    let adr: Vec<u8> = [1, 0, 0]
+    adr.push_str(name)
+    if Netz.connect(s, adr, adr.len().to_u32()) != 0 { return 0 }
+    s.to_u64()
+}
+
+/// Nächste Verbindung. Unter Windows wird danach sofort die nächste Instanz
+/// angelegt, `h` ist dann diese. 0 heißt vorübergehend keine.
+pub fn annehmen(mut h: u64, name: [u16]) -> u64 needs { Netz, Sys } {
+    if std.os.target() == .Windows {
+        if h == 0 { h = pipe_neu(name, false) }
+        if h == 0 { return 0 }
+        let da = h
+        // 535: Der Client war schneller als dieser Aufruf.
+        if Netz.pipe_warten(h, .None) == 0 { if Sys.last_error() != 535 {
+            let _ = Sys.close_handle(h)
+            h = 0
+            return 0
+        } }
+        h = pipe_neu(name, false)
+        return da
+    }
+    let s = Netz.accept(h.to_i32(), .None, .None, 0x80000)
+    if s <= 0 { 0 } else { s.to_u64() }
+}
+
+pub fn auflegen(h: u64) needs { Netz, Sys } {
+    if std.os.target() == .Windows { let _ = Sys.close_handle(h) } else { let _ = Netz.close(h.to_i32()) }
+}
+
+/// Ganzer Rahmen oder `None` am Ende der Leitung.
+pub fn empfangen(h: u64) -> Option<[u64; 8]> needs { Netz } {
+    if std.os.target() == .Windows {
+        let b = [0u8; 64]
+        let voll: u64 = 0
+        while voll < 64 {
+            let n: u32 = 0
+            if Netz.lesen(griff(h), mut b[voll..64], (64 - voll).to_u32(), mut n, .None) == 0 || n == 0 { return .None }
+            voll = voll + n.to_u64()
+        }
+        return .Some(zeile(b, 0))
+    }
+    // MSG_WAITALL
+    let b = NULL
+    if Netz.recv(h.to_i32(), mut b, 64, 0x100) != 64 { return .None }
+    .Some(b)
+}
+
+pub fn senden(h: u64, f: [u64; 8]) -> bool needs { Netz } {
+    if std.os.target() == .Windows {
+        let n: u32 = 0
+        return Netz.schreiben(griff(h), f, 64, mut n, .None) != 0 && n == 64
+    }
+    Netz.send(h.to_i32(), f, 64, 0x4000) == 64
+}
+
+/// Lagebild für alle Clients, eine Datei je Dienststart. Ungerade Folgezahl
+/// heißt: gerade in Änderung. Genau ein Schreiber unter der Instanzsperre.
+pub linear struct Lagebild { priv fd: std.os.Fd, priv adr: u64, priv folge: u64 }
+
+pub fn Lagebild.zu(move b: Lagebild) needs { std.sys.Fs } {
+    let Lagebild { fd, .. } = move b
+    std.sys.Fs.close_quiet(move fd)
+}
+
+pub fn Lagebild.neu(pfad: str) -> Lagebild needs { std.sys.Fs, Netz } fails { Halt } {
+    if std.os.target() == .Windows {
+        let h = Netz.datei(breit(pfad), 0xC000_0000, 7, .None, 1, 0x80, 0)
+        if h == std.u64.MAX { fail Halt { text: "Lagebild nicht angelegt" } }
+        let m = Netz.abbildung(h, .None, 4, 0, 512, .None)
+        let adr = if m == 0 { 0 } else { adresse(Netz.einblenden(m, 2, 0, 0, 512)) }
+        if adr == 0 { fail Halt { text: "Lagebild nicht eingeblendet" } }
+        return Lagebild { fd: d_offen(pfad, .Read)?, adr, folge: 0 }
+    }
+    let fd = d_offen(pfad, .ReadWriteCreateNew)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.truncate(fd, 512) catch { e => fail Halt { text: "$e" } }
+    Lagebild { fd, adr: 0, folge: 0 }
+}
+
+fn Lagebild.setzen(b: Lagebild, at: u64, w: [u64]) needs { std.sys.Fs, Netz } fails { Halt } {
+    if std.os.target() == .Windows {
+        Netz.kopieren(b.adr + at * 8, w, w.len() * 8)
+        return
+    }
+    let out: Vec<u8> = []
+    for x in w { out.push_u64_le(x) }
+    let n = std.sys.Fs.write_at(b.fd, at * 8, out) catch { e => fail Halt { text: "$e" } }
+    if n != out.len() { fail Halt { text: "Lagebild unvollständig" } }
+}
+
+pub fn Lagebild.zeigen(mut b: Lagebild, buch: Buch, cards: [Card], stamp: u64) needs { std.sys.Fs, Netz } fails { Halt } {
+    let w = [0u64; 63]
+    w[0] = stamp
+    w[1] = cards.len()
+    let i: u64 = 2
+    for c in cards {
+        w[i] = c.bus
+        w[i + 1] = c.total
+        w[i + 2] = c.free
+        w[i + 3] = c.load
+        w[i + 4] = if c.display { 1 } else { 0 }
+        w[i + 5] = buch.pending(c.bus)
+        i = i + 6
+    }
+    b.setzen(0, [b.folge + 1])?
+    b.setzen(1, w)?
+    b.folge = b.folge + 2
+    b.setzen(0, [b.folge])?
+}

@@ -3,9 +3,8 @@ use super::*;
 use std::time::{Duration, Instant};
 pub const VERSION: &str = "1.1.0";
 pub const FRIST: Duration = Duration::from_secs(3);
-pub(crate) const HELLO: Frame = [0, 5, 1, 1, 0, 0, 0, 0];
-pub(crate) const READ_ONLY: Frame = [0, 5, 1, 1, 0, 1, 0, 0];
-pub(crate) const OLD: Frame = [0, 5, 1, 0, 0, 0, 0, 0];
+const HELLO: Frame = [0, 5, 1, 1, 0, 0, 0, 0];
+const READ_ONLY: Frame = [0, 5, 1, 1, 0, 1, 0, 0];
 fn invalid() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,

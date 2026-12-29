@@ -30,13 +30,13 @@ Grau bleibt lokal deaktiviert, Grün bedeutet bereit, Blau erfordert den bestät
 
 Der Dienst verwaltet GPU-Ressourcen. Das aufrufende Programm startet und überwacht seinen Modellprozess, führt die Berechnung aus und verwahrt das Ergebnis. Der Dienst verarbeitet nur technische Kennungen, Zeit, Speicher, Belegung und die Bestätigung des Clients über die Ergebnisverfügbarkeit. Der Dienst kann die fachliche Qualität oder die tatsächliche Weiterverwendung eines Ergebnisses nicht prüfen.
 
-Ein Windows-Build erfordert Rust Stable MSVC, C++-Buildtools, Windows SDK und beim ersten Bau Zugriff auf die in Cargo.lock fixierten Crates. Das private Paket enthält zusätzlich fertig übersetzte x64-Programme für den direkten Test. Für den Gerätebetrieb wird der vorhandene NVIDIA-Treiber mit NVML benötigt. Kein zweiter Dienst neben einer laufenden Instanz. Vor einem Wechsel sämtliche Modellprozesse kontrolliert beenden und offene Aufträge klären. Der alte Papierlauf ist kein TENTAKEL-Test.
+Ein Windows-Build des Dienstes erfordert Blood nach [blood/README.md](blood/README.md). Die Beispiele und Tests brauchen Rust Stable MSVC und beim ersten Bau Zugriff auf die in Cargo.lock fixierten Crates. Das private Paket enthält zusätzlich fertig übersetzte x64-Programme für den direkten Test. Für den Gerätebetrieb wird der vorhandene NVIDIA-Treiber mit NVML benötigt. Kein zweiter Dienst neben einer laufenden Instanz. Vor einem Wechsel sämtliche Modellprozesse kontrolliert beenden und offene Aufträge klären. Der alte Papierlauf ist kein TENTAKEL-Test.
 
 - `gpuschlopf.exe --dienst` startet den gemeinsamen Dienst im Vordergrund.
 - `gpuschlopf.exe --status-v1 7` liest den allgemeinen Status.
 - `gpuschlopf.exe --status-v1 7 1006` liest den Status genau einer Kennung. Beispielkennungen dienen der Demonstration. Unbekannte Kennungen liefern einen Fehlerzustand.
 - `cargo run --locked --example tentakel` erzeugt 13 feste Testantworten ohne Dienst. Mit angehängtem `-- 7 1006` liest es den laufenden Dienst.
-- `cargo test --locked --lib tentakel` prüft die Schnittstelle mit simulierten Geräten.
+- `cargo test --locked --test tentakel` prüft nach dem Bau des Prüfprogramms den Dienst und `cargo test --locked --lib` die Schnittstelle mit simulierten Geräten.
 
 ## Gerätebindung und Temperatur ab Dienst r18
 

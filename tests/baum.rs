@@ -1,7 +1,9 @@
 #![cfg(windows)]
+mod gemeinsam;
+use gemeinsam::*;
 use gpuschlopf::{
     leitung::{Absage, Platz},
-    now, serve, Card, Client,
+    Card, Client,
 };
 use std::{
     fs,
@@ -43,21 +45,17 @@ fn helfer() {
 }
 #[test]
 fn kind_haelt_platz_und_vorhandenes_kind_verhindert_zusage() {
-    let d = std::env::temp_dir().join(format!("baum-{}-{}", std::process::id(), now()));
+    let d = ordner("baum");
     let dir = d.join(".gpuschlopf");
-    let ort = dir.clone();
-    thread::spawn(move || {
-        serve(ort, || {
-            vec![Card {
-                bus: 1,
-                uuid: 7,
-                total: 24576,
-                free: 24000,
-                ..Default::default()
-            }]
-        })
+    let _dienst = Dienst::neu(&dir, || {
+        vec![Card {
+            bus: 1,
+            uuid: 7,
+            total: 24576,
+            free: 24000,
+            ..Default::default()
+        }]
     });
-    warten(|| fs::read(dir.join("adresse")).is_ok_and(|v| !v.is_empty()));
     let c = Client::connect(&dir).unwrap();
     for vorher in [false, true] {
         let mut p = Platz::anfragen(&d, &[20480]).unwrap();
@@ -88,4 +86,34 @@ fn kind_haelt_platz_und_vorhandenes_kind_verhindert_zusage() {
             }
         }
     }
+}
+/// Ollama bekommt ohne eigenes Fenster einen Konsolenbegleiter (conhost.exe) als
+/// Kind außerhalb des Jobs. Er verhindert die Anmeldung nicht.
+#[test]
+fn konsolenbegleiter_verhindert_anmeldung_nicht() {
+    use std::os::windows::process::CommandExt;
+    let d = ordner("konsole");
+    let _dienst = Dienst::neu(&d.join(".gpuschlopf"), || {
+        vec![Card {
+            bus: 1,
+            uuid: 7,
+            total: 24576,
+            free: 24000,
+            ..Default::default()
+        }]
+    });
+    let mut p = Platz::anfragen(&d, &[20480]).unwrap();
+    let mut k = Command::new("findstr")
+        .arg("x")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .creation_flags(0x0800_0000)
+        .spawn()
+        .unwrap();
+    thread::sleep(Duration::from_millis(300));
+    p.besitzer(k.id()).unwrap();
+    p.rechnen(7, Duration::from_secs(20), Duration::from_secs(1))
+        .unwrap();
+    k.kill().unwrap();
+    k.wait().unwrap();
 }

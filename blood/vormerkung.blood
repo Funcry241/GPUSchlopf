@@ -1,0 +1,71 @@
+/// Logische Zusagen innerhalb genau einer Anzeige. Keine Treiberallokation.
+namespace gpuschlopf
+
+pub struct Vormerkung { id: str, bus: str, mib: u64 }
+
+pub struct Vormerkungen { l: Vec<Vormerkung> = [] }
+
+pub fn Vormerkungen.summe(v: Vormerkungen, bus: str) -> u64 {
+    let n: u64 = 0
+    for x in v.l { if x.bus == bus { n = n + x.mib } }
+    n
+}
+
+pub fn Vormerkungen.zeigen(v: Vormerkungen, mut out: str) {
+    for x in v.l { out.push("Vormerkung ${x.id} · ${x.bus} · ${x.mib} MiB\n") }
+}
+
+priv fn worte(t: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < t.len() {
+        if t.byte(i) == 32 || t.byte(i) == 9 {
+            i = i + 1
+        } else {
+            let a = i
+            while i < t.len() && t.byte(i) != 32 && t.byte(i) != 9 { i = i + 1 }
+            out.push(t[a..i].clone())
+        }
+    }
+    out
+}
+
+priv fn kennung_gut(t: str) -> bool {
+    if t.len() > 64 { return false }
+    for i in 0u64..t.len() {
+        let b = t.byte(i)
+        if !((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 45 || b == 46) { return false }
+    }
+    true
+}
+
+/// `reserviere KENNUNG PCI MIB [RESTBUDGET]` oder `frei KENNUNG`. `frei_mib` ist
+/// die freie Menge der genannten Karte.
+pub fn Vormerkungen.auftrag(mut v: Vormerkungen, befehl: str, frei_mib: |str| -> Option<u64>) -> str {
+    let w = worte(befehl)
+    if w.len() < 2 { return "Abgelehnt: Auftragskennung fehlt" }
+    if !kennung_gut(w[1]) { return "Abgelehnt: Ungültige Kennung" }
+    let id = w[1].clone()
+    let da = false
+    for x in v.l { if x.id == id { da = true } }
+    if w[0] == "frei" && w.len() == 2 {
+        if !da { return "Abgelehnt: Unbekannte Kennung" }
+        v.l.retain { x => x.id != id }
+        return "Freigegeben"
+    }
+    if w[0] != "reserviere" { return "Abgelehnt: Befehl unbekannt" }
+    if w.len() < 3 { return "Abgelehnt: PCI-Adresse fehlt" }
+    if w.len() > 5 { return "Abgelehnt: Zu viele Argumente" }
+    let mib: u64 = if w.len() > 3 { zahl(std.bytes.of_str(w[3])) ?? 0 } else { 0 }
+    if mib == 0 { return "Abgelehnt: MiB müssen positiv sein" }
+    let rest: u64 = std.u64.MAX
+    if w.len() == 5 {
+        let .Some(n) = zahl(std.bytes.of_str(w[4])) else { return "Abgelehnt: Restbudget ungültig" }
+        rest = n
+    }
+    if da { return "Abgelehnt: Kennung bereits vergeben" }
+    let .Some(frei) = frei_mib(w[2]) else { return "Abgelehnt: Keine aktuelle Speicherangabe" }
+    if mib > std.num.min(frei.saturating_sub(v.summe(w[2])), rest) { return "Abgelehnt: Zu wenig Speicher oder Restbudget" }
+    v.l.push(Vormerkung { id, bus: w[2].clone(), mib })
+    "Vorgemerkt"
+}

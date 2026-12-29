@@ -1,0 +1,113 @@
+/// Reine Regeln ohne Dateien und Betriebssystem. Alles andere prüfen die Tests
+/// in ../tests am gebauten Programm.
+namespace gpuschlopf
+
+test "Sitzungsnachweis nur bei belegtem Wechsel" {
+    let gut = std.bytes.of_str("4 700 4294967291 -701")
+    let b = beleg_lesen(gut) ?? (0, 0)
+    assert b.0 == 4 && b.1 == 700
+    assert gewechselt(700, .Anmeldung { zeit: 800 })
+    assert gewechselt(700, .Beendet)
+    assert !gewechselt(700, .Unklar)
+    assert !gewechselt(700, .Anmeldung { zeit: 700 })
+    assert !gewechselt(700, .Anmeldung { zeit: 0 })
+    for t in ["4 700 4294967291 -70", "4 701 4294967291 -701", "0 700 4294967295 -701", ""] {
+        assert beleg_lesen(std.bytes.of_str(t)) is .None
+    }
+}
+
+test "Rechneraufbau, jede Länge geprüft" {
+    // Drei Einträge zu 48 Byte: Kern, NUMA-Knoten, Cache mit je zwei Prozessoren.
+    let d = [0u64; 18]
+    d[0] = 0 | (48 << 32)
+    d[4] = 3
+    d[6] = 1 | (48 << 32)
+    d[10] = 3
+    d[12] = 2 | (48 << 32)
+    d[13] = 2 | (262_144 << 32)
+    let s = topologie(d, 144) ?? ""
+    for t in ["1 physisch", "2 logisch", "L2 256 KiB", "0 → 2"] { assert s.contains(t) }
+    assert topologie(d, 143) is .None
+    d[0] = 0
+    assert topologie(d, 144) is .None
+}
+
+test "Gerätekennung und PCI-Adresse" {
+    let k = kennung("GPU-12345678-1234-1234-1234-123456789abc")
+    assert k.0 == 0x12345678_1234_1234 && k.1 == 0x1234_123456789abc
+    let m = kennung("MIG-1")
+    assert m.0 == 0 && m.1 == 0
+}
+
+test "Dauer je Modell, Karte und Stapel getrennt" {
+    let z = Zeiten {}
+    for _i in 0..3 { z.record(1, 2, 4, 1000) }
+    z.record(1, 2, 4, 600)
+    assert z.estimate(1, 2, 4) == .Some(900)
+    assert z.estimate(1, 2, 1) is .None
+    assert z.estimate(2, 2, 4) is .None
+}
+
+test "Interaktiv zuerst, 17. Zusage an ein anderes Modell" {
+    let p = Plan {}
+    for i in 1u64..=1000 { p.submit(i, [2, 0, 1, i, 1, 1, if i == 999 { 1 } else { 0 }, 0], 1) }
+    assert p.first(1, 1, [1u64]) == .Some(999)
+    for _i in 0..16 { p.grant(999, 1, 999) }
+    assert p.first(1, 1, [1u64, 999]) == .Some(2)
+    let leer: [u64; 0] = []
+    assert p.first(1, 0, leer) is .None
+    p.submit(2000, [2, 2, 1, 1, 1, 1, 0, 0], 30_002)
+    assert p.first(1, 1, leer) is .None
+    assert p.first(2, 1, leer) == .Some(2000)
+}
+
+test "Kartenbilanz ohne erfundene Nullwerte" {
+    let p = Plan {}
+    for last in [101u64, 0, 60] {
+        p.messen([Card { bus: 1, free: 0, total: 0, load: last, temp: .None, display: false, hoch: 0, tief: 0 }])
+    }
+    for m in [17u64, 17, 18] { p.grant(1, 1, m) }
+    p.grant(1, 2, 19)
+    p.zusatz(1, 20_000)
+    assert gleich(p.bilanz(1), [0, 1, 3, 1, 2, 60, 20_000, 0])
+    assert gleich(p.bilanz(2), [0, 2, 1, 0, 0, 0, 0, 0])
+}
+
+test "späte Anfrage hält die Karte nicht fünf Minuten frei" {
+    let p = Plan {}
+    p.blocked(1, (42, 2), 100, 300_000)
+    assert !p.pressure(1, 280_099)
+    assert p.pressure(1, 280_100)
+    assert p.pressure(1, 305_100)
+    assert !p.pressure(1, 305_101)
+    p.blocked(1, (77, 3), 400_000, 0)
+    assert p.pressure(1, 465_000)
+    assert !p.pressure(1, 465_001)
+}
+
+test "Vormerkungen der Anzeige" {
+    let v = Vormerkungen {}
+    let ruf = [
+        ("reserviere A a 6000", 8192u64, "Vorgemerkt")
+        ("reserviere B a 3000", 8192, "Abgelehnt: Zu wenig Speicher oder Restbudget")
+        ("reserviere A b 1", 8192, "Abgelehnt: Kennung bereits vergeben")
+        ("reserviere B b 3000 1000", 8192, "Abgelehnt: Zu wenig Speicher oder Restbudget")
+        ("reserviere B b 3000", 8192, "Vorgemerkt")
+        ("reserviere C a 1", 0, "Abgelehnt: Keine aktuelle Speicherangabe")
+        ("reserviere C a 1", 5000, "Abgelehnt: Zu wenig Speicher oder Restbudget")
+        ("frei A", 8192, "Freigegeben")
+    ]
+    for r in ruf {
+        let frei = r.1
+        let a = v.auftrag(r.0) { _bus => if frei == 0 { .None } else { .Some(frei) } }
+        assert a == r.2
+    }
+    assert v.summe("a") == 0
+    assert v.summe("b") == 3000
+}
+
+test "fehlende Messwerte sind Striche, nie null" {
+    assert dreistellig(1) == "001"
+    assert dreistellig(37) == "037"
+    assert dreistellig(250) == "250"
+}

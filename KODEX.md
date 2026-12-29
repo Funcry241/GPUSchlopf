@@ -146,8 +146,9 @@ mit realistischem Datenumfang, einer Referenz und überprüftem Ergebnis.
    repräsentativen Arbeitslasten trainieren und mit separaten Läufen prüfen.
    SIMD und automatische Vektorisierung dort prüfen, wo Datenparallelität vorliegt.
    Spezialisierte Pfade brauchen eine portable Alternative und Ergebnisgleichheit.
-5. Rust bleibt die Grundlage. Messbare Grenzen von Rust, Bibliotheken, Treibern
-   oder externen Prozessen benennen. Andere Sprachen oder native Bibliotheken vor
+5. Der Dienst ist in Blood geschrieben (Entscheidung vom 29.12.2026). Rust bleibt
+   dort, wo Blood nichts leisten kann, etwa als Bibliothek für Rust-Projekte. Grenzen
+   von Blood, Bibliotheken, Treibern oder externen Prozessen benennen. Andere Sprachen oder native Bibliotheken vor
    dem Einsatz gemeinsam bewerten. CUDA und PTX bleiben vorerst außen vor.
 6. Bei Konkurrenz je Modell drei Minuten je gleitenden zehn Minuten.
    Auf freier Karte sind weitere Pakete bis 20 s erlaubt. Jede Sekunde zählt.
