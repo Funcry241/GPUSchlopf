@@ -2,6 +2,7 @@
 #[path = "blood/gegenprobe.rs"]
 mod gegenprobe;
 mod gemeinsam;
+mod tentakel_r24;
 use gemeinsam::*;
 use gpuschlopf::{
     now,
@@ -287,21 +288,14 @@ fn cancel_and_empty_result_are_different() {
 fn offline_and_hot() {
     let d = Dir::new();
     let mut b = d.book();
-    for (cards, z) in [
-        (vec![], 4),
-        (
-            vec![Card {
-                temp: Some(79),
-                ..CARD
-            }],
-            3,
-        ),
-        (vec![CARD], 1),
-    ] {
-        let r = b
-            .dispatch(111, [20, 7, 0, 0, 0, 0, 0, 0], &cards, 0)
-            .unwrap();
-        assert_eq!(r[1], z);
+    let status = [20, 7, 0, 0, 0, 0, 0, 0];
+    assert_eq!(measured(&mut b, status, &[])[1], 4);
+    for (temp, z) in [(60, 1), (61, 3), (69, 3), (70, 4), (79, 4)] {
+        let c = Card {
+            temp: Some(temp),
+            ..CARD
+        };
+        assert_eq!(measured(&mut b, status, &[c])[1], z, "{temp} °C");
     }
     assert_eq!(b.pending(1), 0);
 }
@@ -526,6 +520,14 @@ fn p9_temp_threshold_and_moved_device() {
     for c in [
         Card { bus: 2, ..CARD },
         Card {
+            temp: Some(61),
+            ..CARD
+        },
+        Card {
+            temp: Some(69),
+            ..CARD
+        },
+        Card {
             temp: Some(70),
             ..CARD
         },
@@ -541,7 +543,7 @@ fn p9_temp_threshold_and_moved_device() {
             &mut b,
             STEP,
             &[Card {
-                temp: Some(69),
+                temp: Some(60),
                 ..CARD
             }]
         )[0],

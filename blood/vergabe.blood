@@ -197,7 +197,7 @@ pub fn Buch.dispatch(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u6
 
 /// Kühl, niemand wartet und kein anderer Client hält hier Speicher.
 fn Buch.frei(b: Buch, c: Card, id: u64, t: u64) -> bool {
-    if !kuehl(c) || b.plan.waiting_on(c.bus, t, id) { return false }
+    if !startklar(c) || b.plan.waiting_on(c.bus, t, id) { return false }
     for x in b.items.keys_view() {
         if x != id { if b.items.get_view(x) is .Some(z) { if z.bus == c.bus { return false } } }
     }
@@ -220,6 +220,8 @@ pub fn Buch.handle(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64)
     let nein = [1u64; 8]
     if op == 0 { b.auftrag_getrennt(id)? }
     if op >= 20 && op <= 27 { return b.tentakel(id, f, cards, stamp)? }
+    // Ein TENTAKEL-Auftrag darf nie über die älteren Aufrufe verändert werden.
+    if op >= 10 && op <= 14 && b.orders.offen(id) is .Some(_) { return nein }
     if (op >= 10 && op <= 14) || (op == 0 && b.plaetze.contains(id)) { return b.platz(id, f, cards, stamp)? }
     if op == 15 {
         for c in cards { if bus != 0 && c.bus == bus { return b.plan.bilanz(bus) } }

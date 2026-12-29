@@ -57,9 +57,12 @@ def autostart(wert=None):
 
 for n in ("eins", "zwei"):
     zip(n)
-# „defekt“ läuft gar nicht. „stumm“ meldet nur, dass die Karte frei ist, der Dienst darin startet nie.
+# „defekt“ läuft gar nicht. „stumm“ löst den bisherigen Dienst ab, der eigene startet nie.
 zip("defekt", Path(os.environ["SystemRoot"]) / "System32/where.exe")
-(tmp / "stumm.c").write_text('#include <string.h>\nint main(int n, char **a) { return n > 1 && !strcmp(a[1], "--belegt") ? 0 : 3; }\n')
+(tmp / "stumm.c").write_text(
+    '#include <windows.h>\n#include <stdlib.h>\n#include <string.h>\nint main(int n, char **a) {'
+    ' if (n < 3 || strcmp(a[1], "--abloesen")) return 3;'
+    ' return !TerminateProcess(OpenProcess(PROCESS_TERMINATE, 0, atoi(a[2])), 0); }\n')
 subprocess.run(["clang", "stumm.c", "-o", "stumm.exe"], cwd=tmp, check=True)
 zip("stumm", tmp / "stumm.exe")
 

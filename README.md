@@ -1,20 +1,22 @@
-# GpuSchlopf r21
+# GpuSchlopf r24
 
-Der Dienst, die Anzeige und die Statusabfragen sind in Blood geschrieben. Aufbau, Einrichtung und Prüfung stehen in [blood/README.md](blood/README.md). Rust-Projekte binden weiterhin die Bibliothek aus `src/` ein, Schnittstelle und Datenbestand sind unverändert.
+Der [Blood-Dienst](blood/README.md) übernimmt die Regeln der lokalen Stände r22 bis r24. Der Rust-Client in `src/` spricht weiterhin [TENTAKEL 1.1.0](TENTAKEL.md) über Transport 5. Auch Protokolle 3 und 4 bleiben verfügbar.
+
+- Ein Modell erhält in zehn gleitenden Minuten 180 Sekunden, auf einer freien, ausreichend kühlen Karte über TENTAKEL insgesamt bis zu 360 Sekunden. Jede Buchung zählt auch bei späterer Konkurrenz.
+- Neue Plätze und Schritte benötigen höchstens 60 °C. Ab 70 °C oder bei Verlust des Messwerts sperrt die nächste Messung das offene Fenster. Der Client muss die Arbeit selbst überwachen und kontrolliert abbrechen.
+- Endet der Prozessbaum vor der Leitung, prüft der Dienst ihn beim Trennen erneut. Ein freier Platz und der belegte Ausgang eines Auftrags bleiben zwei getrennte Aussagen.
 
 ## Einrichten und starten
 
 `Dienst starten.cmd` doppelt anklicken. Ohne geklontes Repository genügt [GpuSchlopf-starten.cmd](https://github.com/Funcry241/GpuSchlopf/releases/latest/download/GpuSchlopf-starten.cmd). Blood, LLVM, Build Tools und Rust sind dafür nicht nötig.
 
-Der Doppelklick lädt das fertige Programm von GitHub nach `%LOCALAPPDATA%\Programs\GpuSchlopf` und prüft die Summe. Er löst einen laufenden Konsolendienst oder den bisherigen Tray ab, sobald kein Modell mehr eine Zusage oder einen Platz hält. Danach erscheint die [Krake neben der Uhr](Tray/README.md). Sie startet mit Windows und sieht dabei einmal nach einer neuen Fassung. Die Betriebsdaten unter `%LOCALAPPDATA%\.gpuschlopf` bleiben unverändert.
+Der Doppelklick lädt das fertige Programm von GitHub nach `%LOCALAPPDATA%\Programs\GpuSchlopf` und prüft die Summe. Er löst einen laufenden Konsolendienst oder den bisherigen Tray ab, sobald kein Modell mehr eine Zusage oder einen Platz hält. Der alte Dienst steht während dieser Prüfung still, damit dazwischen keine neue Zusage entsteht. Danach erscheint die [Krake neben der Uhr](Tray/README.md). Sie startet mit Windows und sieht dabei einmal nach einer neuen Fassung. Aktualisierungen kommen nur nach grünen Tests auf main.
 
-[TENTAKEL 1.1](TENTAKEL.md) ergänzt Transport 5 um eine reine Statusleitung. Die bisherigen Wege 3 und 4 bleiben erhalten. Die r21-Konsolenversion bestand den Windows-Selbsttest und meldete auf dem Zielrechner eine betriebsbereite GPU. Die Anmeldung mit Autostart und die echte Modellberechnung bleiben auf dem Zielrechner zu prüfen.
+## Wechsel und Rückkehr
 
-r21 ist der eingefrorene Quellstand für TENTAKEL 1.1.0. Der Vertrag in TENTAKEL.md, die Beispielantworten und die Tests bilden die Referenz. Änderungen am Dienst erfordern einen neuen, getrennt geprüften Stand. Aktualisierungen kommen nur nach grünen Tests auf main. Meldet sich eine neue Fassung nicht, stellt die Einrichtung die vorherige wieder her. Vor der produktiven Nutzung müssen echte GPU-Arbeit einschließlich Fehlerbehandlung und Konkurrenz auf dem Zielrechner geprüft sein.
+r24 liest alte Buchungen und die neuen T-Einträge aus r22 bis r24. Nach einer T-Buchung kann r21 das Zeitbuch unter `%LOCALAPPDATA%\.gpuschlopf` nicht mehr öffnen. Den alten Konsolendienst und den Tray mit r21 danach nicht mehr starten. Meldet sich eine neue Fassung nicht, stellt die Einrichtung das vorherige Paket wieder her, dort ist es frühestens r24. Im Betriebsverzeichnis keine Einzeldateien löschen oder zurücksetzen. Ein alter Sicherungsstand kann neuere Zusagen verlieren.
 
-Seit r19 schreibt GpuSchlopf pro vollständig gemeldetem Schritt einen dauerhaften Eintrag ins TENTAKEL-Auftragsbuch. Die Zeit- und Platzbuchung bleibt getrennt. Siehe TENTAKEL.md für das Wiederanlaufverhalten.
-
-Der [optionale Prüfstand für TENTAKEL](tests/blood/README.md) untersucht verspätete Antworten, Neustarts und konkurrierende Rechenfenster.
+Der [Prüfstand für TENTAKEL](tests/blood/README.md) untersucht verspätete Antworten, Neustarts und Konkurrenz. Die Tests verwenden simulierte Karten. Vor dem Einsatz sind echte GPU-Arbeit, Ollama und Dauerbetrieb auf dem Zielrechner zu prüfen.
 
 Der historische Papierlauf für PR 799 ist keine aktuelle Einbauanweisung. Kein Start von DepotSchlopf für die Schnittstellenprüfung erforderlich.
 

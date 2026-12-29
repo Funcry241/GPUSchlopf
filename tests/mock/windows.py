@@ -31,13 +31,19 @@ with tempfile.TemporaryDirectory() as tmp:
     text = result.stdout.decode("utf-8")
     print(text, flush=True)
     result.check_returncode()
-    for field in ("Test A", "Test B", "8192 MiB", "24576 MiB", "Temperatur –", "physisch", "NUMA",
+    for field in ("GpuSchlopf r24", "Test A", "Test B", "8192 MiB", "24576 MiB", "Temperatur –", "physisch", "NUMA",
                   "L1", "RAM beim Start", "Gen2 x8", "Gen3 x16", "Vorgemerkt", "Freigegeben"):
         if field not in text:
             raise RuntimeError(f"Fehlt in der Anzeige: {field}")
     subprocess.run([root / "target/debug/examples/pruefung.exe", exe], check=True, env=env, timeout=100)
     # Start, Statusabfrage, Bilanz und zweiter Start wie beim Benutzer.
     env["LOCALAPPDATA"] = tmp
+    if subprocess.run([exe, "--revision"], env=env, timeout=10).returncode != 24:
+        raise RuntimeError("Revision")
+    zeitbuch = Path(tmp) / ".gpuschlopf" / "zeitbuch"
+    zeitbuch.parent.mkdir(exist_ok=True)
+    vorher = b"91 1000 85001\nT 91 85001 181001\n"
+    zeitbuch.write_bytes(vorher)
     with subprocess.Popen([exe, "--dienst"], env=env) as dienst:
         try:
             for _ in range(200):
@@ -52,6 +58,10 @@ with tempfile.TemporaryDirectory() as tmp:
             print(status, flush=True)
             if '"zustand":"bereit"' not in status:
                 raise RuntimeError("Status")
+            for mode in ("--status", "--abgleichen"):
+                subprocess.run([exe, mode], env=env, check=True, timeout=10)
+            if zeitbuch.read_bytes() != vorher:
+                raise RuntimeError("Abgleich hat das r24-Zeitbuch verändert")
             subprocess.run([exe, "--bilanz"], env=env, check=True, timeout=10)
             zweiter = subprocess.run([exe, "--dienst"], env=env, timeout=10)
             if zweiter.returncode != 3:

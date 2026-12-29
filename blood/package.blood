@@ -1,6 +1,6 @@
 Package {
     name: "gpuschlopf"
-    version: "0.21.0"
+    version: "0.24.0"
     entry: "gpuschlopf.main"
     toolchain: "0.0.26"
     ffi: Ffi {
@@ -8,6 +8,7 @@ Package {
             "@indirect"
             // Windows: Prozesse und Jobs
             "OpenProcess", "GetProcessTimes", "WaitForSingleObject", "CloseHandle", "DuplicateHandle"
+            "NtSuspendProcess", "NtResumeProcess", "TerminateProcess"
             "CreateJobObjectW", "OpenJobObjectW", "AssignProcessToJobObject", "IsProcessInJob"
             "QueryInformationJobObject", "CreateToolhelp32Snapshot", "Process32FirstW", "Process32NextW"
             "QueryFullProcessImageNameW", "GetSystemDirectoryW", "GetLastError"
@@ -22,6 +23,6 @@ Package {
             // Linux
             "socket", "bind", "listen", "accept4", "recv", "send", "close", "connect", "dlopen", "dlsym"
         ]
-        windows: Link { libs: ["wtsapi32", "dxgi", "advapi32"] }
+        windows: Link { libs: ["wtsapi32", "dxgi", "advapi32", "ntdll"] }
     }
 }

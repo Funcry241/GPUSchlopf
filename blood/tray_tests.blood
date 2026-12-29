@@ -1,0 +1,71 @@
+namespace gpuschlopf
+
+test "Prüfstart erlaubt nur die Statusleitung und beendet nie bei offenen Antworten" {
+    let s = TraySchutz { aktiv: true, pruefstart: true }
+    let arbeit: [u64; 8] = [0, 5, 1, 1, 0, 0, 0, 0]
+    let lesen: [u64; 8] = [0, 5, 1, 1, 0, 1, 0, 0]
+    assert s.zulassen(lesen)
+    for g in [arbeit, [0, 5, 1, 0, 0, 0, 0, 0], [0, 4, 0, 0, 0, 0, 0, 0], [0, 3, 0, 0, 0, 0, 0, 0]] {
+        assert !s.zulassen(g)
+    }
+    assert !s.freigeben(false) && !s.zulassen(arbeit)
+    assert s.freigeben(true) && s.zulassen(arbeit)
+    assert !s.stoppen(true, false)
+    assert !s.stoppen(false, true)
+    s.antworten = 1
+    assert !s.stoppen(false, false)
+    s.antworten = 0
+    assert s.stoppen(false, false)
+    assert !s.zulassen(arbeit) && !s.zulassen(lesen) && !s.freigeben(true)
+}
+
+test "Tray zeigt Messwerte, fehlende Werte und belegten Platz getrennt" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Sys } {
+        std.sys.Fs.make_dir_all("/gpu")?
+        let b = Buch.open("/gpu")?
+        defer b.zu()
+        let leer: [Card; 0] = []
+        assert b.tray_zeile(leer, 0) == "S4 0|Keine GPU-Messwerte verfügbar"
+        let c = Card { bus: 0xAD00, tief: 11, total: 8192, free: 6979, temp: .Some(40) }
+        let x = Card { bus: 0xBA, tief: 12, total: 1, free: 2 }
+        assert !b.tray_busy()
+        assert b.tray_zeile([c, x], 21) == "S1 21|40 °C · 1213 / 8192 MiB · PCI 0000AD00|– °C · – · PCI 000000BA"
+        assert b.tray_zeile([Card {}], 12) == "S4 12|– °C · – · PCI 00000000"
+        assert b.tray_state([Card { temp: .Some(60), ..c }]) == 1
+        assert b.tray_state([Card { temp: .Some(61), ..c }]) == 3
+        assert b.tray_state([Card { temp: .Some(70), ..c }]) == 4
+        let r = b.handle(1, [10, 0, 100, 0, 0, 0, 0, 0], [c], 1)?
+        assert r[0] == 0 && b.tray_busy() && b.tray_state([c]) == 3
+        assert b.tray_budget() == ""
+        let _ = b.handle(1, NULL, [c], 2)?
+        assert !b.tray_busy() && b.tray_state([c]) == 1
+    }
+}
+
+test "Tray zeigt fünf aktive Modelle sortiert, einmal je Modell und ohne zukünftige Zeit" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Sys } {
+        std.sys.Fs.make_dir_all("/gpu")?
+        let b = Buch.open("/gpu")?
+        defer b.zu()
+        let c = Card { bus: 1, tief: 11, total: 8192, free: 7000, temp: .Some(46) }
+        let ids = [42u64, 2, 91, 4, 17, 100, 4, 6]
+        for i in 0u64..ids.len() {
+            let r = b.handle(i + 1, [21, 7, i + 1, ids[i], 100, 0, 0, 0], [c], 0)?
+            assert r[0] == 0
+        }
+        assert b.tray_state([c]) == 3
+        assert b.tray_state([Card { tief: 12, ..c }]) == 4
+        let _ = b.budget.reserve(4, 0, 96_000, false)?
+        std.sys.Clock.Test.advance(std.time.millis(12_003))
+        let text = "|Rechenzeit je Modell in 10 min (180 s, bei Freigabe bis 360 s)"
+        text.push("|Modell 2: 0,000 s|Modell 4: 12,003 s|Modell 6: 0,000 s")
+        text.push("|Modell 17: 0,000 s|Modell 42: 0,000 s|Weitere Modelle: 2")
+        assert b.tray_budget() == text
+        assert b.tray_zeile([c], 7) == "S3 7|46 °C · 1192 / 8192 MiB · PCI 00000001$text"
+        for i in 0u64..ids.len() {
+            let r = b.handle(i + 1, [26, 7, i + 1, 0, i + 1, 0, 0, 0], [c], 12_003)?
+            assert r[0] == 0
+        }
+        assert !b.tray_busy() && b.tray_budget() == ""
+    }
+}

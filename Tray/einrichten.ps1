@@ -43,13 +43,20 @@ function Laufende {
         Where-Object { $_.Name -like '*Tray*' -or -not $_.CommandLine -or $_.CommandLine -match '--(dienst|host)' })
 }
 
-function Beenden {
-    # Zuerst die Oberfläche, sonst meldet sie den beendeten Dienst als Störung.
-    foreach ($p in Laufende | Sort-Object { $_.Name -notlike '*Tray*' }) {
+# Der Dienst steht still, während das Programm seine Bücher prüft, und endet nur,
+# wenn nichts belegt ist. 0 frei, 10 belegt, 11 kein Zugriff. Alles andere heißt,
+# dass dieses Programm hier gar nicht läuft.
+function Abloesen($programm) {
+    foreach ($p in Laufende | Where-Object { $_.CommandLine -match '--(dienst|host)' }) {
+        try { $code = (Start-Process -FilePath $programm -ArgumentList '--abloesen', $p.ProcessId -WindowStyle Hidden -PassThru -Wait).ExitCode } catch { return -1 }
+        if ($code) { return $code }
+    }
+    # Übrig sind Oberflächen ohne Dienst, sie halten nichts.
+    foreach ($p in Laufende | Where-Object { $_.Name -like '*Tray*' -and $_.CommandLine -notmatch '--host' }) {
         Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
         Wait-Process -Id $p.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
     }
-    if (Laufende) { throw 'Der bisherige Dienst lässt sich nicht beenden. Läuft er als Administrator?' }
+    if (Laufende) { 11 } else { 0 }
 }
 
 function Kopieren($von, $nach) {
@@ -71,27 +78,20 @@ function Bereit {
     $false
 }
 
-# 0 frei, 10 belegt. Alles andere heißt, dass die neue Fassung hier gar nicht läuft.
-function Belegt($programm) {
-    try { (Start-Process -FilePath $programm -ArgumentList '--belegt' -WindowStyle Hidden -PassThru -Wait).ExitCode } catch { -1 }
-}
-
 function Einrichten($neu, $ordner) {
     $quelle = Entpacken $neu $ordner
-    if (Laufende) {
-        $gesagt = $false
-        while ($stand = Belegt "$quelle\gpuschlopf.exe") {
-            if ($stand -ne 10) {
-                New-Item -ItemType Directory -Force -Path $ziel | Out-Null
-                Set-Content -LiteralPath $merk $neu.Name -Encoding ASCII
-                throw "Die Fassung $($neu.Name) startet hier nicht. Der bisherige Dienst läuft weiter."
-            }
-            if ($Anmeldung) { return }
-            if (-not $gesagt) { Write-Host 'Gerade hält noch ein Modell die Karte. Ich warte, bis es fertig ist.'; $gesagt = $true }
-            Start-Sleep -Seconds 2
+    if (Laufende) { Write-Host 'Bisherigen Dienst ablösen ...' }
+    $gesagt = $false
+    while ($stand = Abloesen "$quelle\gpuschlopf.exe") {
+        if ($stand -eq 11) { throw 'Der bisherige Dienst lässt sich nicht beenden. Läuft er als Administrator?' }
+        if ($stand -ne 10) {
+            New-Item -ItemType Directory -Force -Path $ziel | Out-Null
+            Set-Content -LiteralPath $merk $neu.Name -Encoding ASCII
+            throw "Die Fassung $($neu.Name) startet hier nicht. Der bisherige Dienst läuft weiter."
         }
-        Write-Host 'Bisherigen Dienst ablösen ...'
-        Beenden
+        if ($Anmeldung) { return }
+        if (-not $gesagt) { Write-Host 'Gerade hält noch ein Modell die Karte. Ich warte, bis es fertig ist.'; $gesagt = $true }
+        Start-Sleep -Seconds 2
     }
     if (Test-Path -LiteralPath $dienst) { Kopieren $ziel $vorher }
     Kopieren $quelle $ziel
@@ -102,7 +102,7 @@ function Einrichten($neu, $ordner) {
     if (-not (Test-Path -LiteralPath "$vorher\gpuschlopf.exe")) {
         throw 'Der Dienst meldet sich nicht. Das Symbol neben der Uhr zeigt den Grund.'
     }
-    Beenden
+    if (Abloesen "$vorher\gpuschlopf.exe") { throw 'Der Dienst meldet sich nicht. Das Symbol neben der Uhr zeigt den Grund.' }
     Kopieren $vorher $ziel
     Set-Content -LiteralPath $merk $neu.Name -Encoding ASCII
     Starten

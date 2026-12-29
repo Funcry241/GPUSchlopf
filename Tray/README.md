@@ -12,7 +12,7 @@ Ein Linksklick zeigt die letzte Messung. **Jetzt prüfen** fordert eine frische 
 
 Beim Start ruft die Oberfläche einmal `einrichten.ps1` auf und beendet sich. Das Skript fragt GitHub nach der neuesten Fassung und startet danach die Oberfläche mit `--gestartet`. Ohne Netz startet die vorhandene Fassung nach höchstens zehn Sekunden. Meldet sich eine neue Fassung nicht, kommt die vorherige aus dem Ordner `vorher` zurück. Läuft das neue Programm gar nicht, bleibt der bisherige Dienst unberührt. Die Datei `gesperrt` merkt sich, welche Fassung hier nicht startet.
 
-Ein laufender Dienst wird nur abgelöst, wenn `gpuschlopf.exe --belegt` 0 liefert, 10 heißt belegt. Der Aufruf liest die Bücher und das Lagebild und funktioniert auch bei einem Dienst ab r12.
+`gpuschlopf.exe --abloesen PID` beendet einen laufenden Dienst nur im Leerlauf. Dafür hält das Programm ihn kurz an, liest Bücher und Lagebild und lässt ihn sofort weiterlaufen, wenn etwas belegt ist. Eine Zusage steht im Buch, bevor ihre Antwort hinausgeht, deshalb kann dazwischen keine verloren gehen. Rückgabe: 0 beendet, 10 belegt, 11 kein Zugriff. Das funktioniert auch bei einem Dienst ab r12, der den Befehl selbst nicht kennt. Wartende Anfragen ohne Zusage verlieren ihre Leitung wie bei einem Neustart.
 
 ## Prüfen und bauen
 

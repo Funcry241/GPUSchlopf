@@ -46,7 +46,7 @@ jobs:
       - name: Paket für Windows x64
         shell: pwsh
         run: |
-          cmd /d /c Tray\bauen.cmd target\release\gpuschlopf.exe target\paket "r21.$env:GITHUB_RUN_NUMBER"
+          cmd /d /c Tray\bauen.cmd target\release\gpuschlopf.exe target\paket "r24.$env:GITHUB_RUN_NUMBER"
           if ($LASTEXITCODE) { exit 1 }
           mkdir target\fertig | Out-Null
           Compress-Archive target\paket\* target\fertig\GpuSchlopf-Windows-x64.zip
@@ -70,7 +70,7 @@ jobs:
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
-      FASSUNG: r21.${{ github.run_number }}
+      FASSUNG: r24.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -79,7 +79,7 @@ jobs:
       - name: Paket veröffentlichen
         run: |
           set -euo pipefail
-          alt=$(git tag --list 'r21.*' --sort=-v:refname | head -n 1)
+          alt=$(git tag --list 'r24.*' --sort=-v:refname | head -n 1)
           if [ -n "$alt" ] && git diff --quiet "$alt" HEAD -- blood Tray 'Dienst starten.cmd' ':!*.md' ':!blood/tests.blood' ':!blood/probe.blood'; then
             echo "Programm unverändert seit $alt"
             exit 0

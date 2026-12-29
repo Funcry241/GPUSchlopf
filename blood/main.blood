@@ -1,5 +1,5 @@
 /// GpuSchlopf. Ohne Argument die Anzeige, `--dienst` für die Vergabe,
-/// `--status-v1 CLIENT [AUFTRAG]`, `--bilanz` und `--belegt` als Abfragen,
+/// `--status-v1 CLIENT [AUFTRAG]`, `--bilanz`, `--belegt` und `--abloesen PID` als Abfragen,
 /// `--host` für das Symbol neben der Uhr.
 namespace gpuschlopf
 
@@ -21,16 +21,24 @@ priv fn sagen(t: str) needs { std.sys.Stdio, std.sys.Process } {
 
 /// Fragt den Dienst. Ein eigener Faden beendet das Programm, wenn die Antwort
 /// ausbleibt, denn eine Pipe kennt keine Lesefrist.
-priv fn abfrage(bilanz_gefragt: bool) -> u8 needs { Netz, Sys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Threads } {
+priv fn abfrage(modus: str) -> u8 needs { Netz, Sys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Threads } {
     let frist = std.sys.Thread.spawn(3000i64) { move ms =>
         std.sys.Clock.sleep(std.time.millis(ms))
         std.sys.Stdio.eprintln("Keine bestätigte TENTAKEL-Antwort. Status klären.")
         std.sys.Process.exit(1)
     }
-    let r = try { if bilanz_gefragt { bilanz(heim())? } else { status_fragen()? } }
+    let r = try {
+        if modus == "--bilanz" { bilanz(heim())? }
+        else if modus == "--status-v1" { status_fragen()? }
+        else {
+            if modus == "--abgleichen" { abgleichen(heim())? }
+            else if !pruefstatus(heim())? { fail Halt { text: "Keine verwendbare Karte bestätigt" } }
+            ""
+        }
+    }
     match r {
         .Ok(t) => {
-            sagen(t)
+            if t.len() > 0 { sagen(t) }
             std.sys.Process.exit(0)
         }
         .Err(e) => {
@@ -75,7 +83,7 @@ priv fn anzeige() -> u8 needs { Nvml, Lader, Technik, Com, Sys, std.sys.Env, std
     let start = std.sys.Clock.now()
     let offen = try Sitzung.open()
     let t = std.sys.Clock.now()
-    let out = "GpuSchlopf r21 · 0.21.0 · Blood · "
+    let out = "GpuSchlopf r24 · 0.24.0 · Blood · "
     out.push(if std.os.target() == .Windows { "windows" } else { "linux" })
     out.push(" x86_64\n${rechner()}Rechnerdaten: ${dauer(std.sys.Clock.now() - t)}\n")
     let s = match move offen {
@@ -137,6 +145,9 @@ pub fn main() -> u8 needs { std.sys.Threads } {
             if a == "--belegt" {
                 return if belegt(heim()) catch { _ => true } { 10 } else { 0 }
             }
+            if a == "--abloesen" {
+                return abloesen(heim(), zahl(std.bytes.of_str(std.sys.Env.arg(1) ?? "")) ?? 0)
+            }
             if a == "--dienst" || a == "--host" {
                 let wirt = a == "--host"
                 let s = Sitzung.open() catch {
@@ -156,7 +167,9 @@ pub fn main() -> u8 needs { std.sys.Threads } {
                 if wirt { sagen("E${e.text}\n") }
                 return e.code
             }
-            if a == "--status-v1" { abfrage(false) } else if a == "--bilanz" { abfrage(true) } else { anzeige() }
+            if a == "--revision" { return 24 }
+            if a == "--status-v1" || a == "--bilanz" || a == "--status" || a == "--abgleichen" { return abfrage(a) }
+            anzeige()
         }
     }
 }
