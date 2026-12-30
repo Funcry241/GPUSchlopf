@@ -19,17 +19,20 @@ enum Aktion {
 @derive(Copy, Eq)
 enum Variante {
     Normal, OffenIstAbsage, PlatzTrotzSperre, SperreTrotzPlatz, SchrittDoppelt,
-    EndeOhneStart, FensterVergessen, FreierPlatzGenuegt, FalscheSitzung, PlatzZuFruehFrei
+    EndeOhneStart, FensterVergessen, FreierPlatzGenuegt, FalscheSitzung, PlatzZuFruehFrei,
+    FensterBleibtOffen, ReservierungVerloren, BaumendeIstErgebnis
 }
 
 @derive(Copy, Eq, Hash, Show)
-enum Regel { Ok, Ersatz, Kennung, Folge, Start, Wiederanlauf, Ursprung, Bindung }
+enum Regel { Ok, Ersatz, Kennung, Folge, Start, Wiederanlauf, Ursprung, Bindung, Fenster, Platz, Ausgang }
 
 @derive(Copy, Eq, Hash)
 struct Stand {
     phase: Phase = .Offen,
     schritt: u64 = 0,
     prozess: bool = false,
+    platz: bool = false,
+    fenster: bool = false,
     ersatz: bool = false,
     fehler: Regel = .Ok,
 }
@@ -39,6 +42,22 @@ struct Vertrag { variante: Variante }
 
 fn aktiv(p: Phase) -> bool {
     p is .Reserviert | .Registriert | .Bewilligt | .Sensorfehler | .Laeuft | .Zwischen
+}
+
+// Wörter 4 bis 7 der Antwort 20 laut blood/auftrag.blood. Die sichtbare
+// Phase kann von der im Auftragsbuch abweichen, ohne es zu verändern.
+fn status20(s: Stand) -> [u64; 4] {
+    let phase: u64 = match s.phase {
+        .Offen | .Unklar => 6,
+        .Gesperrt | .Abgelehnt => 1,
+        .Reserviert | .Registriert | .Bewilligt | .Sensorfehler | .Zwischen => 2,
+        .Laeuft => if s.prozess { 3 } else { 6 },
+        .Ergebnis => 4,
+        .Abbruch => 5,
+    }
+    let frei: u64 = if s.phase is .Offen { 2 } else if s.platz { 0 } else { 1 }
+    let ergebnis: u64 = if phase == 6 { 2 } else if s.phase is .Ergebnis { 1 } else { 0 }
+    [phase, frei, ergebnis, s.schritt]
 }
 
 // Abgewiesene Aufrufe ohne Zustandsänderung sind im Graphen ausgelassen.
@@ -51,43 +70,59 @@ fn wechsel(v: Variante, s: Stand, a: Aktion) -> Option<Stand> {
         .Lesen20 => {
             // Der Client prüft, ob er einen NEUEN Auftrag vorbereiten darf.
             // Eine Statusantwort erteilt selbst niemals ein Rechenfenster.
-            n.ersatz = p is .Gesperrt | .Abgelehnt
+            n.ersatz = status20(s)[0] == 1
                 || (v is .OffenIstAbsage && p is .Offen)
-                || (v is .FreierPlatzGenuegt && p is .Unklar && !s.prozess)
+                || (v is .FreierPlatzGenuegt && p is .Unklar && !s.platz)
         },
         .Platz21 if p is .Offen || (v is .PlatzTrotzSperre && p is .Gesperrt) => {
             n.phase = .Reserviert
+            n.platz = true
         },
         .Absage21 if p is .Offen => { n.phase = .Abgelehnt },
         .Sperre27 if p is .Offen || (v is .SperreTrotzPlatz && p is .Reserviert) => {
             n.phase = .Gesperrt
         },
-        .Anmelden22 if p is .Reserviert => {
-            n.phase = .Registriert
+        .Anmelden22 if !s.prozess && (p is .Reserviert | .Zwischen) => {
+            if p is .Reserviert { n.phase = .Registriert }
             n.prozess = true
         },
-        .Fenster23(k) if p is .Registriert | .Zwischen => {
+        .Fenster23(k) if s.prozess && (p is .Registriert | .Zwischen) => {
             if k != s.schritt + 1 && !(v is .SchrittDoppelt && k == s.schritt) {
                 return .None
             }
             n.schritt = k
             n.phase = .Bewilligt
+            n.fenster = true
         },
-        .Start24 if p is .Bewilligt | .Sensorfehler => { n.phase = .Laeuft },
-        .Ausfall24 if p is .Bewilligt => { n.phase = .Sensorfehler },
-        .Ende25 if p is .Laeuft || (v is .EndeOhneStart && p is .Sensorfehler) => {
+        .Start24 if s.prozess && (p is .Bewilligt | .Sensorfehler) => { n.phase = .Laeuft },
+        .Ausfall24 if s.prozess && p is .Bewilligt => { n.phase = .Sensorfehler },
+        .Ende25 if s.fenster && (p is .Laeuft || (v is .EndeOhneStart && p is .Sensorfehler)) => {
             n.phase = .Zwischen
+            n.fenster = false
         },
         .Neustart if aktiv(p) => {
             n.phase = if s.schritt == 0 || v is .FensterVergessen { .Abbruch } else { .Unklar }
+            n.platz = s.prozess
         },
-        .Abbruch26 if aktiv(p) || p is .Unklar => { n.phase = .Abbruch },
-        .Ergebnis26 if s.schritt > 0 && (aktiv(p) || p is .Unklar) => {
-            n.phase = .Ergebnis
-            if v is .PlatzZuFruehFrei { n.prozess = false }
+        .Abbruch26 | .Ergebnis26 if aktiv(p) || p is .Unklar => {
+            if a is .Ergebnis26 && s.schritt == 0 { return .None }
+            n.phase = if a is .Ergebnis26 { .Ergebnis } else { .Abbruch }
+            // Nur die noch verbundene Ursprungssitzung kann ein Fenster
+            // schließen. Ein nachgemeldetes Ergebnis ist kein Prozessbeleg.
+            if aktiv(p) { n.fenster = false }
+            n.platz = s.prozess
+            if a is .Ergebnis26 && v is .PlatzZuFruehFrei { n.platz = false }
         },
         .Fremd26 if v is .FalscheSitzung && p is .Unklar => { n.phase = .Ergebnis },
-        .Prozessende if !aktiv(p) && s.prozess => { n.prozess = false },
+        .Prozessende if s.prozess => {
+            // Buch.beendet in blood/platz.blood hält bei offener Leitung
+            // den Platz mit PID 0. Der Auftrag selbst bleibt unverändert.
+            n.prozess = false
+            n.fenster = s.fenster && v is .FensterBleibtOffen
+            n.platz = aktiv(p) && !(s.fenster && v is .ReservierungVerloren)
+            if p is .Registriert { n.phase = .Reserviert }
+            if p is .Laeuft && v is .BaumendeIstErgebnis { n.phase = .Ergebnis }
+        },
         _ => return .None,
     }
     if n == s { .None } else { .Some(n) }
@@ -107,7 +142,13 @@ fn pruefe(s: Stand, a: Aktion, n: Stand) -> Regel {
         if n.phase != soll || n.schritt != s.schritt { return .Wiederanlauf }
     }
     if a is .Fremd26 && s.phase != n.phase { return .Ursprung }
-    if s.prozess && !n.prozess && !(a is .Prozessende) { return .Bindung }
+    if s.prozess && (!n.prozess || !n.platz) && !(a is .Prozessende) { return .Bindung }
+    if a is .Prozessende {
+        if n.prozess || n.fenster { return .Fenster }
+        if n.platz != aktiv(s.phase) { return .Platz }
+        let soll = if s.phase is .Registriert { Phase.Reserviert } else { s.phase }
+        if s.schritt != n.schritt || n.phase != soll { return .Ausgang }
+    }
     .Ok
 }
 
@@ -137,9 +178,35 @@ impl verify.Model<Stand, Aktion> for Vertrag {
 test "Alle erreichbaren Zustaende bis einschliesslich Schritt 2" {
     let modell = verify.spec<Vertrag, Stand, Aktion>(Vertrag { variante: .Normal })
     let graph = modell.explore(.{ name: "TENTAKEL" })
-    assert graph.states_len() == 29
-    assert graph.generated_edges() == 59
+    assert graph.states_len() == 43
+    assert graph.generated_edges() == 104
     assert graph.is_exhausted()
+    // Nach 23, abgewiesener 24 und erfolgreicher 24 muss der Baum in
+    // beiden Schritten enden können. Der Status allein erlaubt keinen Ersatz.
+    let beendet: u64 = 0
+    for i in 0..graph.states_len() {
+        let .Some(s) = graph.get_cloned(i) else { continue }
+        if !s.prozess || !(s.phase is .Bewilligt | .Sensorfehler | .Laeuft) { continue }
+        let .Some(n) = wechsel(.Normal, s, .Prozessende) else { assert false; return }
+        beendet += 1
+        assert s.fenster && !n.prozess && !n.fenster && n.platz && n.phase == s.phase
+        if s.phase is .Laeuft {
+            assert status20(n) == [6, 0, 2, s.schritt]
+        } else {
+            assert status20(n) == [2, 0, 0, s.schritt]
+        }
+        for a in [Aktion.Lesen20, .Platz21, .Anmelden22, .Fenster23(1), .Fenster23(2),
+                  .Start24, .Ende25, .Fremd26, .Sperre27] {
+            assert wechsel(.Normal, n, a) is .None
+        }
+        let .Some(ab) = wechsel(.Normal, n, .Abbruch26) else { assert false; return }
+        let .Some(ok) = wechsel(.Normal, n, .Ergebnis26) else { assert false; return }
+        let .Some(neu) = wechsel(.Normal, n, .Neustart) else { assert false; return }
+        assert status20(ab) == [5, 1, 0, s.schritt]
+        assert status20(ok) == [4, 1, 1, s.schritt]
+        assert status20(neu) == [6, 1, 2, s.schritt]
+    }
+    assert beendet == 6
 }
 
 fn gegenprobe(v: Variante, r: Regel, spur: [Aktion]) needs { std.test.Asserts } {
@@ -178,4 +245,13 @@ test "Wiederanlauf und spaeter Abschluss" {
                 [.Platz21, .Anmelden22, .Fenster23(1), .Neustart, .Fremd26])
     gegenprobe(.PlatzZuFruehFrei, .Bindung,
                 [.Platz21, .Anmelden22, .Fenster23(1), .Ergebnis26])
+}
+
+test "Prozessende im bewilligten oder gestarteten Schritt" {
+    gegenprobe(.FensterBleibtOffen, .Fenster,
+                [.Platz21, .Anmelden22, .Fenster23(1), .Prozessende])
+    gegenprobe(.ReservierungVerloren, .Platz,
+                [.Platz21, .Anmelden22, .Fenster23(1), .Prozessende])
+    gegenprobe(.BaumendeIstErgebnis, .Ausgang,
+                [.Platz21, .Anmelden22, .Fenster23(1), .Start24, .Prozessende])
 }
