@@ -3,7 +3,7 @@
 Für neue Aufträge mit eigenem Modellprozess gilt **TENTAKEL 1.1.0**.
 Dieser Vertrag bündelt die aktuellen Wege. Die verlinkten Tabellen in
 [TENTAKEL.md](TENTAKEL.md) gehören dazu. [DIENST.md](DIENST.md) enthält
-auch historische Stände. Insbesondere sind Papierlauf und Protokolle 1 und 2
+auch historische Stände. Insbesondere sind Protokolle 1 und 2
 keine Einbauvorlage. Die [Ein-Patch-Regel](KODEX.md#eine-integration-genau-ein-patch-je-hauptprogramm)
 gilt vor der ersten Änderung im Hauptprogramm.
 

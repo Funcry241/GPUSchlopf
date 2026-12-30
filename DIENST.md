@@ -19,7 +19,7 @@ request(Job) wählt mit bus=0 automatisch oder respektiert eine feste PCI-Kennun
 duration_ms reserviert 1 bis 180000 ms. Status 3 bedeutet Pause. Antwortwort 4 enthält bei Zusage die exklusive Endzeit in Unix-Millisekunden. Vor diesem Zeitpunkt muss das Projekt selbst anhalten. Nach warm() setzt resume(ms) nur bei freiem Budget fort. Der Dienst unterbricht keine fremden Prozesse. reserve() ist die Kurzform für 1000 ms. Dasselbe Modell erhält auf beiden Karten zusammen 180 s Grundbudget je gleitenden 600 s, mit der unten beschriebenen Ausnahme. warm() schließt das Fenster zur gemessenen Zeit, mindestens 1 ms. Eine Verkürzung darf gemeinsam mit der nächsten Buchung geschrieben werden. Bei Dienstabbruch davor bleibt das volle Fenster gebucht. Zeitfenster desselben Modells überlappen nicht. Das lokale Zeitbuch wird vor Zusage ergänzt. Die absolute Endzeit dient dem Client zur Orientierung. Für eigene Haltepunkte zusätzlich eine monotone Uhr verwenden. Inaktive Modelle werden nie selbständig geweckt.
 
 ## r9 · Erste Projektanbindung (ab r16 entfernt)
-Das Beispiel papier ist entfernt. Es bildete die Modellnummer aus dem Namen und teilte das Zeitbudget deshalb nicht mit Protokoll 4. DepotSchlopf nutzt Protokoll 4. Externe Zusagen, die papier früher hinterlassen hat, bleiben wie unten beschrieben gesperrt.
+Das Beispiel papier ist entfernt. Es bildete die Modellnummer aus dem Namen und teilte das Zeitbudget deshalb nicht mit Protokoll 4. DepotSchlopf nutzt inzwischen TENTAKEL. Externe Zusagen, die papier früher hinterlassen hat, bleiben wie unten beschrieben gesperrt.
 
 ## r10 · Messung, Stapel und Kartenwahl
 batch(job, anzahl) gibt einem Projekt eine gemeinsame Zusage für einen Stapel. Speicher und Zeit gelten für den gesamten Stapel. Das Projekt führt ihn selbst aus. Antwortwort 5 bestätigt die Anzahl. ram_ready(modell, MiB) meldet die Bereitschaft im Hauptspeicher bis zur Abmeldung mit 0 oder zum Verbindungsende. ram_mib(modell) liefert die größte Meldung. Keine automatische RAM-Belegung, keine Weitergabe von Speicheradressen, kein Vorausladen.
@@ -40,7 +40,7 @@ Antwortwort 7 einer Neuzusage misst den Aufwand für die beiden gesicherten Schr
 
 Der lesende Pipe-Thread bearbeitet Anfragen unter einer einzigen exklusiven Sperre. Nur für eine neue Sensormessung geht die Anfrage an den NVML-Thread. Während der Treiber arbeitet, ist das Buch zugänglich. Kein Thread hält die Sperre während einer Pipe-Übertragung. Warm und resume ändern keine Felder des Lagebilds. Für sie entfällt die erneute Veröffentlichung. Protokoll 3 und die Absturzregeln bleiben erhalten.
 
-## Protokoll 4 · getrennter Modellprozess (DepotSchlopf mit Ollama)
+## Protokoll 4 · getrennter Modellprozess
 
 Vier Aufrufe in src/leitung.rs, nur std, ohne unsafe und ohne neue Abhängigkeit. Die Datei wird wortgleich in das Projekt kopiert. Protokoll 3 bleibt unverändert.
 
