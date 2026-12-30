@@ -83,7 +83,7 @@ fn lauf_absturz_und_fehlender_dienst() {
 /// Das Lagebild ändert sich ohne neue Anfrage, der Dienst wartet auf das Ereignis.
 fn leer(c: &Client) {
     let t = Instant::now();
-    while c.snapshot().unwrap()[7] != 0 {
+    while lage(c)[7] != 0 {
         assert!(t.elapsed() < S(5), "Prozessende nicht bemerkt");
         thread::sleep(Duration::from_millis(5));
     }

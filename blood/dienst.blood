@@ -88,11 +88,19 @@ pub fn Kern.request(mut k: Kern, id: u64, f: [u64; 8], antwort: std.sync.Sink<[u
     .None
 }
 
-pub fn Kern.measured(mut k: Kern, stamp: u64, beginn: u64, mut cards: Vec<Card>) needs { std.sys.Fs, std.sys.Clock, Sys, Netz } fails { Halt } {
+pub fn Kern.measured(mut k: Kern, stamp: u64, beginn: u64, fertig: u64, mut cards: Vec<Card>) needs { std.sys.Fs, std.sys.Clock, Sys, Netz } fails { Halt } {
     if cards.len() > 10 { fail Halt { text: "Ungültige Dienstmessung" } }
     // Auch vorgezogene und reine Statusmessungen können laufende Arbeit sperren.
     // Eine spätere gute Messung darf diesen Befund nicht aufheben.
-    if veraltet(beginn, std.sys.Clock.now()) { cards = [] }
+    if veraltet(beginn, fertig) {
+        cards = []
+    } else if veraltet(beginn, std.sys.Clock.now()) {
+        // Der Treiber war schnell, die Messung hat nur auf die Kernsperre gewartet,
+        // etwa während ein Buch gesichert wurde. Nur ihr eigener Befund zählt noch.
+        k.buch.waermeschutz(cards)
+        if k.voraus || k.offen.len_linear() > 0 { k.anstossen()? }
+        return
+    }
     k.buch.waermeschutz(cards)
     if k.tray.aktiv {
         k.schau = cards.clone()
@@ -123,7 +131,11 @@ pub fn Kern.measured(mut k: Kern, stamp: u64, beginn: u64, mut cards: Vec<Card>)
     }
     alle.drain_with() { move w =>
         let Wartet { id, f, antwort } = move w
-        if fehler is .None {
+        if fehler is .None && f[0] >= 20 && f[0] <= 24 && !veraltet(beginn, fertig) && veraltet(beginn, std.sys.Clock.now()) {
+            // Das Sichern der Bücher hat die Altersgrenze überschritten. Diese
+            // Anfrage bekommt eine neue Messung. Die erste kommt immer voran.
+            k.offen.push_linear(Wartet { id, f, antwort: antwort.share() })
+        } else if fehler is .None {
             // Auch zwischen zwei Anfragen kann z. B. das Sichern der Bücher
             // die Altersgrenze überschreiten. Vor jeder Freigabe erneut prüfen.
             let r = try {
@@ -145,6 +157,7 @@ pub fn Kern.measured(mut k: Kern, stamp: u64, beginn: u64, mut cards: Vec<Card>)
         std.sync.Sink.release(move antwort)
     }
     if fehler is .Some(e) { fail e.clone() }
+    if k.offen.len_linear() > 0 { k.anstossen()? }
     k.melden()
 }
 
@@ -384,7 +397,8 @@ priv fn betrieb(dir: str, wirt: bool) -> Ende needs { Sensor, std.sys.Fs, std.sy
             let stamp = jetzt()
             let beginn = std.sys.Clock.now()
             let cards = Sensor.messen()
-            kern.with_mutex { mut k => k.measured(stamp, beginn, mut cards)? }
+            let fertig = std.sys.Clock.now()
+            kern.with_mutex { mut k => k.measured(stamp, beginn, fertig, mut cards)? }
         }
     }
     if r is .Err(e) { anhalten(e.clone()) }

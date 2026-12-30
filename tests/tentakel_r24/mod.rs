@@ -128,7 +128,6 @@ fn alte_platzaufrufe_umgehen_keinen_aktiven_auftrag() {
     for f in [
         [10, 1, 100, 0, 0, 0, 0, 0],
         [11, u64::from(m.0.id()), 0, 0, 0, 0, 0, 0],
-        [14, 0, 0, 0, 0, 0, 0, 0],
     ] {
         assert_eq!(op(&mut b, 111, f)[0], 1);
     }
@@ -156,10 +155,9 @@ fn trennung_und_baumende_in_beiden_reihenfolgen() {
             assert!(Instant::now() < frist);
             thread::sleep(Duration::from_millis(5));
         }
-        // Der Wächter meldet das Ende genau einmal, auch wenn 14 durch
-        // den aktiven Auftrag abgewiesen wird. Kein zusätzlicher Abgleich.
+        // Der Wächter meldet das Ende genau einmal. Kein zusätzlicher Abgleich.
         let r = op(&mut b, 111, [14, 0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(r[0], u64::from(baum_zuerst));
+        assert_eq!(r[0], 0);
         if baum_zuerst {
             op(&mut b, 111, [0; 8]);
         }

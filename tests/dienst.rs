@@ -18,9 +18,9 @@ fn gemeinsames_lagebild() {
     });
     let mut a = Client::connect(&dir).unwrap();
     let mut b = Client::connect(&dir).unwrap();
-    assert_eq!(a.snapshot().unwrap()[4], 6999);
+    assert_eq!(lage(&a)[4], 6999);
     assert_eq!(a.refresh().unwrap()[0], 0);
-    assert_eq!(b.snapshot().unwrap()[4], 6998);
+    assert_eq!(lage(&b)[4], 6998);
     assert_eq!(a.reserve(1, 4000, 42, 5000).unwrap()[0], 0);
     assert_ne!(b.reserve(1, 4000, 43, 5000).unwrap()[0], 0);
     assert_eq!(a.release().unwrap()[0], 0);

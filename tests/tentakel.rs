@@ -243,7 +243,7 @@ fn full_wire_lifecycle() {
     // Reine Statusabfragen zählen nicht als Messung und belegen nichts.
     let mut alt = Client::connect(&d.0).unwrap();
     assert_eq!(alt.bilanz(1).unwrap()[4], 1);
-    assert_eq!(alt.snapshot().unwrap()[7], 0);
+    assert_eq!(lage(&alt)[7], 0);
     let mut fertig = END;
     fertig[4] = a.sitzung;
     let m = Model::new();
@@ -774,11 +774,11 @@ fn sensor_blockiert_keine_buchung() {
     beginne.recv_timeout(FRIST).unwrap();
     // Der Treiber arbeitet noch, die Freigabe kommt trotzdem sofort.
     assert_eq!(a.release().unwrap()[0], 0);
-    assert_eq!(a.snapshot().unwrap()[7], 0);
+    assert_eq!(lage(&a)[7], 0);
     assert!(!t.is_finished());
     weiter.send(6500).unwrap();
     assert_eq!(t.join().unwrap(), 0);
-    assert_eq!(a.snapshot().unwrap()[4], 6500);
+    assert_eq!(lage(&a)[4], 6500);
 }
 #[test]
 fn vorabmessung_ersetzt_keine_frische_abfrage() {
@@ -803,9 +803,9 @@ fn vorabmessung_ersetzt_keine_frische_abfrage() {
     weiter.send(5000).unwrap();
     beginne.recv_timeout(FRIST).unwrap();
     assert!(!t.is_finished());
-    assert_eq!(a.snapshot().unwrap()[4], 6000);
+    assert_eq!(lage(&a)[4], 6000);
     weiter.send(5500).unwrap();
     assert_eq!(t.join().unwrap(), 0);
-    assert_eq!(a.snapshot().unwrap()[4], 5500);
+    assert_eq!(lage(&a)[4], 5500);
     assert!(beginne.try_recv().is_err());
 }
