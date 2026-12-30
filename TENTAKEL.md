@@ -1,12 +1,26 @@
 # TENTAKEL 1.1
 
-GpuSchlopf r21 · API `tentakel` · Version `1.1.0` · Transport 5 · Prüfkandidat für Windows x64
+GpuSchlopf r24 · API `tentakel` · Version `1.1.0` · Transport 5 · Prüfkandidat für Windows x64
+
+## Zeitbudget und Temperatur ab r22
+
+Alle Projekte und Karten teilen je Modell ein gleitendes Fenster von 600 Sekunden. Das Grundbudget beträgt 180 Sekunden. Auf einer freien, eindeutig gebundenen Karte kann TENTAKEL bis zu 360 Sekunden insgesamt zusagen. Dafür dürfen weder ein fremder Platz noch eine fremde Buchung oder wartender Bedarf auf der Karte bestehen. Mindestens 256 MiB Speicher müssen frei sein, bei aktiver oder unbekannter Anzeige 1024 MiB. Bereits verbrauchte Zusatzzeit zählt bei Konkurrenz weiter.
+
+Jeder Schritt bleibt auf 180 Sekunden begrenzt. Wer höchstens 20 Sekunden Mindestzeit anfordert, erhält höchstens 20 Sekunden je Schritt. Bei Code 3 steht die Wartezeit für die Mindestdauer in Wort 1 in Millisekunden. Die Bilanz zählt nur den Anteil über dem Grundbudget als Zusatzzeit. Vor der Bestätigung von 23 sichert der Dienst auch das Zeitbuch.
+
+Für 21 und 23 gilt eine Startgrenze von 60 °C. Bei 61 bis 69 °C darf ein laufender Schritt weiterlaufen und mit 24 bestätigt werden. Ab 70 °C, bei fehlender Temperatur oder bei Verlust der eindeutigen Kartenbindung sperrt die nächste Messung ein gewährtes oder laufendes Fenster. Messwerte ab 250 ms Alter sind bei der Entscheidung ungültig. Auch eine reine Statusmessung kann die Sperre auslösen. Abkühlen hebt sie auf dieser Leitung nicht auf. Nach Stillstand nur mit Ausgang 0 und eigener Sitzung abschließen. Der Client überwacht weiterhin selbst und beachtet strengere örtliche Grenzwerte.
+
+Neue Zusatzbuchungen tragen das Präfix `T`. Alte Sternbuchungen werden vollständig angerechnet, auch oberhalb der neuen Grenze. r21 kann T-Einträge nicht lesen. Hinweise zum Wechsel stehen in der [Betriebsanleitung](README.md).
+
+## Prozessende und Leitung ab r24
+
+Aktive TENTAKEL-Aufträge können nicht durch die älteren Aufrufe 10 bis 14 umgangen werden. Beim Trennen prüft der Dienst den Baum unter derselben Sperre erneut. So wird auch eine bereits eingetroffene Endmeldung berücksichtigt. Eine belegte Freigabe beweist keinen erfolgreichen Auftrag. Bei unklarem Ausgang gelten weiterhin die gezielte Statusabfrage und die Abschlussmeldung 26 mit der Ursprungssitzung.
 
 ## Fester Schnittstellenstand ab r21
 
 TENTAKEL 1.1.0, Transport 5, unveränderte Grüße, Operationen und JSON-Felder. Keine Anpassung für regelkonforme 1.0- oder 1.1-Clients erforderlich. Die neue Bibliothek prüft auch die Rohantwort auf einen Arbeitsaufruf. Widersprüche bei Auswahl, UUID, Dauer, Status, Rückgabecode oder reservierten Feldern machen die Leitung unbrauchbar. Eine ungültige Antwort bedeutet unklaren Ausgang. Die Arbeit bleibt gesperrt, bis sie gezielt geklärt ist. Auch eine plausible Antwort ersetzt weder die Geräteprüfung vor Ort noch die lokale Überwachung.
 
-Das Format des Auftragsbuchs bleibt erhalten. Der Dienst liest maximal 64 KiB pro Block, prüft jeden Satz und verfolgt die zulässige Folge pro Auftragskennung auch über Blockgrenzen. Er versteht einzeln gespeicherte Start- und Endphasen der früheren Stände sowie die kompakte Schrittfolge ab r19. Der Index im Speicher wächst weiter mit der Anzahl unterschiedlicher Aufträge. Keine Löschfrist, keine automatische Kürzung.
+Das Format des Auftragsbuchs bleibt erhalten. Der Dienst prüft jeden Satz und verfolgt die zulässige Folge pro Auftragskennung auch über Blockgrenzen. Er versteht einzeln gespeicherte Start- und Endphasen der früheren Stände sowie die kompakte Schrittfolge ab r19. Der Index im Speicher wächst weiter mit der Anzahl unterschiedlicher Aufträge. Keine Löschfrist, keine automatische Kürzung.
 
 Fehlt genau eine der beiden Dateien, bricht der Start ab. Ein vollständiger zusätzlicher Abschnitt wird erst nach Prüfung und Synchronisation bestätigt. Eine beim Schreiben erkannte unerwartete Buchlänge stoppt die Verarbeitung. Keine automatische Reparatur. Im Fehlerfall das ganze Verzeichnis im Stillstand sichern und die Ursache klären. Wenn beide Dateien fehlen, ist dies von einer Ersteinrichtung nicht unterscheidbar. Prüfsummen erkennen versehentliche Beschädigungen, sie garantieren weder Herkunft noch Schutz gegen absichtliche Änderungen oder das Zurückspielen eines alten, konsistenten Bestands.
 
@@ -44,14 +58,14 @@ Die Geräteprüfung wurde mit 1.0.0 eingeführt und gilt weiter. Für die beiden
 
 Bei Status, Platzvergabe, Prozessanmeldung, Zeitfenster und Startbestätigung (20 bis 24) fordert der Dienst eine Messung an. Gleichzeitige Anfragen können sich eine Messung teilen. Der bisherige 250-ms-Cache gilt hier nicht. NVML liefert bei jeder Dienstmessung PCI-Adresse und vollständige UUID. Eine Platzvergabe bindet die aktive Sitzung an genau dieses Paar. Nach Neustart ist eine Fortsetzung auf Grundlage einer alten Reservierung ausgeschlossen.
 
-Fehlende Temperatur, unbrauchbare Speicherdaten, fehlende oder mehrdeutige Identität schließen die jeweilige Karte von der Auswahl aus. Die bisherige Sperre ab 70 °C gilt weiter. Eine andere geeignete Karte darf einen neuen Auftrag übernehmen. Eine aktive Zuordnung wird niemals stillschweigend umgelegt.
+Fehlende Temperatur, unbrauchbare Speicherdaten, fehlende oder mehrdeutige Identität schließen die jeweilige Karte von der Auswahl aus. Für neue Plätze gilt die Startgrenze von 60 °C. Eine andere geeignete Karte darf einen neuen Auftrag übernehmen. Eine aktive Zuordnung wird niemals stillschweigend umgelegt.
 
 Ist keine Karte mit den nötigen Messwerten verfügbar oder ist die gebundene Karte für einen aktiven Auftrag nicht mehr sicher nutzbar, meldet 20 den Zustand fehler und den bestehenden Grund keine_karte. Das bedeutet hier „keine für diesen Abruf verwendbare Karte“. Ein allgemeiner Status kann bei einer anderen gesunden Karte weiterhin bereit sein. Für eigene laufende Arbeit ist die gezielte Auskunft maßgeblich.
 
 Bei einer Gerätesperre liefert der Dienst für 21 bis 24 Code 4. Keine Rechnung neu beginnen. Die Berechnung kann bei einer abgewiesenen 24 bereits begonnen haben. Eigene Arbeit kontrolliert anhalten und den Stillstand nachweisen. Ein laufender Auftrag kann gleichzeitig den Dienstzustand fehler und den Auftragsstatus laeuft haben. Das ist keine neue Ausführungserlaubnis.
 
 - **24 mit Code 4 abgewiesen.** Das bewilligte Fenster ist weiterhin offen. Ohne erfolgreiche 24 lehnt der Dienst 25 mit Code 1 ab. Nach belegtem Stillstand den Auftrag mit 26 und der Ursprungssitzung abschließen. Für einen Abbruch ist der Ausgang 0. Den bewilligten Schritt nie wiederholen.
-- **24 erfolgreich, danach fällt der Sensor aus.** Nach belegtem Stillstand kann 25 den Schritt oder 26 den Auftrag schließen. Beide Meldungen benötigen keine gültige Temperatur.
+- **24 erfolgreich, danach fällt der Sensor aus.** Nach belegtem Stillstand kann 25 den Schritt oder 26 den Auftrag schließen. Beide Meldungen benötigen keine gültige Temperatur. Bei aktiver Sperre ist nur der Abbruch mit Ausgang 0 zulässig.
 - **Antwort auf 24 verloren.** Die Annahme bleibt unklar. Keine Wiederholung aus der fehlenden Antwort ableiten. Die Kennung gezielt mit 20 prüfen und einen belegten Abschluss mit 26 nachmelden.
 
 Der [separate Prüfstand](tests/blood/README.md) prüft unter anderem die abgewiesene Startbestätigung und den Wiederanlauf.

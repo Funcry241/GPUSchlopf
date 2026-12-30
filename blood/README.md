@@ -1,6 +1,6 @@
 # Der Dienst in Blood
 
-Vergabe, Zeitbudget, Reihenfolge, TENTAKEL, Prozessüberwachung, Steuerleitung, Treiberabfrage und Anzeige sind in [Blood](https://github.com/anomalyco/blood) 0.0.26 geschrieben. Protokolle 3, 4 und 5, das Lagebild und alle Bücher unter `.gpuschlopf` sind unverändert. Vorhandene Clients laufen ohne Änderung weiter, ein vorhandener Datenbestand wird übernommen.
+Vergabe, Zeitbudget, Reihenfolge, TENTAKEL, Prozessüberwachung, Steuerleitung, Treiberabfrage und Anzeige sind in [Blood](https://github.com/anomalyco/blood) 0.0.26 geschrieben. Protokolle 3, 4 und 5 und das Lagebild bleiben unverändert. Seit r22 kennzeichnet das Zeitbuch erweiterte Buchungen mit `T`. Zum Umstieg die [Hinweise für r24](../README.md) beachten.
 
 | Datei | Inhalt |
 |---|---|
@@ -12,6 +12,15 @@ Vergabe, Zeitbudget, Reihenfolge, TENTAKEL, Prozessüberwachung, Steuerleitung, 
 | `umwelt` | Prozesse, Windows-Jobs, Anmeldesitzung |
 | `karten`, `hardware` | NVML und Rechnerdaten |
 | `tests`, `probe` | Regeltests und Prüfprogramm für `cargo test` |
+
+## Schnittstelle für den Tray
+
+Die Windows-Oberfläche und die Startarten `--host` und `--host-update` folgen getrennt. Der Dienst stellt die folgenden Funktionen für die Anbindung bereit.
+
+- `--revision` liefert den Prozesscode 24. `--status` prüft über die reine Statusleitung, ob der Dienst bereit oder eingeschränkt ist. `--abgleichen` fordert einmalig den regulären Abgleich beim laufenden Dienst an. Rückgabecode 0 bestätigt die jeweilige Prüfung. Kein Aufruf ersetzt die gezielte Freigabe eines Auftrags.
+- `Buch.tray_zeile(cards, alter_ms)` liefert die S-Zeile ohne Umbruch, einschließlich der verbrauchten Zeit je aktivem Modell. Bei einer R-Anfrage die Messung über die Statusleitung erneuern. Der Host übernimmt Ausgabe und Fehleranzeige außerhalb der Kernsperre.
+- Den Host vor Annahme der ersten Leitung mit `TraySchutz { aktiv: true, pruefstart: ... }` im Kern einrichten. Beim Prüfstart ist nur der exakte Statusgruß erlaubt. Erst nach G und erfolgreicher frischer Prüfung mit `pruefstatus` darf `k.tray.freigeben` die Arbeit zulassen.
+- Q und der Verlust der Oberfläche müssen unter der Kernsperre `k.tray_stopp()` verwenden. Offene Antworten, Wartende, Aufträge und Plätze verhindern den Stopp. Nach einem erfolgreichen Stopp darf auch eine bestehende Leitung keine neue Zusage mehr erhalten.
 
 ## Bauen unter Windows x64
 

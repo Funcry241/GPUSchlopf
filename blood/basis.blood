@@ -29,6 +29,9 @@ pub fn heiss(c: Card) -> bool { if c.temp is .Some(t) { t >= 70 } else { false }
 /// Unter 70 Grad mit Messwert. Ohne Messwert gilt die Karte nicht als kühl.
 pub fn kuehl(c: Card) -> bool { if c.temp is .Some(t) { t < 70 } else { false } }
 
+/// Ein neuer TENTAKEL-Platz oder Schritt braucht eine gemessene Startreserve.
+pub fn startklar(c: Card) -> bool { if c.temp is .Some(t) { t <= 60 } else { false } }
+
 /// Speicher, den Windows und Treiber behalten.
 pub fn reserve(c: Card) -> u64 { if c.display { 1024 } else { 256 } }
 

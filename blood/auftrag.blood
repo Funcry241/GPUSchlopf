@@ -207,8 +207,21 @@ priv fn brauchbar(c: Card, cards: [Card]) -> bool {
     bus == 1 && id == 1
 }
 
+/// Jede Messung gilt für alle offenen Fenster. Nach Verlust der Karte oder
+/// Überhitzung bleibt nur der Abbau möglich, auch wenn sie wieder abkühlt.
+pub fn Buch.waermeschutz(mut b: Buch, cards: [Card]) {
+    for id in b.orders.active.keys_view() {
+        let .Some(k) = b.orders.offen(id) else { continue }
+        let .Some(e) = b.orders.von(k) else { continue }
+        if (e.phase is .Granted | .Running) && !b.karte_bereit(id, cards) {
+            let _ = b.plaetze.modify(id) { mut p => p.halt = true }
+        }
+    }
+}
+
 fn Buch.karte_bereit(b: Buch, id: u64, cards: [Card]) -> bool {
     let .Some(p) = b.platz_von(id) else { return false }
+    if p.halt { return false }
     for c in cards {
         if c.bus == p.bus && c.hoch == p.hoch && c.tief == p.tief && brauchbar(c, cards) && kuehl(c) { return true }
     }
@@ -219,8 +232,8 @@ fn Buch.status(b: Buch, k: Schluessel, cards: [Card]) -> [u64; 8] needs { std.sy
     let health: u64 = 4
     let reason: u64 = 3
     for c in cards {
-        if brauchbar(c, cards) {
-            if kuehl(c) && c.free.saturating_sub(b.pending(c.bus)) > reserve(c) {
+        if brauchbar(c, cards) && kuehl(c) {
+            if startklar(c) && c.free.saturating_sub(b.pending(c.bus)) > reserve(c) {
                 health = 1
                 reason = 1
             } else if health == 4 {
@@ -293,7 +306,7 @@ fn Buch.tentakel(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64) -
         }
         if f[3] == 0 || f[4] == 0 || f[7] > 300_000 { return code(1) }
         let gute: Vec<Card> = []
-        for c in cards { if brauchbar(c, cards) { gute.push(c) } }
+        for c in cards { if startklar(c) && brauchbar(c, cards) { gute.push(c) } }
         let reply = if gute.len() == 0 { code(4) } else {
             b.platz(id, [10, 0, f[4], f[5], f[6], f[3], k.c, f[7]], gute, stamp)?
         }
@@ -314,6 +327,9 @@ fn Buch.tentakel(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64) -
         // Später Abschluss braucht die ursprüngliche Sitzungskennung als Beleg.
         let ausgang: Phase = match a { 0 => .Cancelled, 1 => .Done, 2 => .Result, _ => return code(1) }
         if f[4] == 0 || e.owner != f[4] { return code(1) }
+        if ausgang != .Cancelled && b.platz_von(e.owner) is .Some(p) {
+            if p.halt { return code(1) }
+        }
         if e.phase == ausgang { return NULL }
         if !(same || e.phase == .Unknown) || (e.step == 0 && ausgang != .Cancelled) { return code(1) }
         if same && (e.phase is .Running | .Granted) {
@@ -336,11 +352,16 @@ fn Buch.tentakel(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64) -
         return reply
     }
     if op == 23 && (e.phase is .Waiting | .Between) && e.step != std.u64.MAX && e.step + 1 == a {
+        // karte_bereit hat die eindeutige Bindung geprüft. Nur der neue Schritt
+        // benötigt <= 60 °C, die Startbestätigung 24 darf bis 69 °C eintreffen.
+        let .Some(p) = b.platz_von(id) else { return code(4) }
+        for c in cards { if c.bus == p.bus && !startklar(c) { return code(4) } }
         reply = b.platz(id, [12, e.model, f[4], f[5], 0, 0, 0, 0], cards, stamp)?
         if reply[0] != 0 { return reply }
         // Kennung und Schrittnummer sind vor der Zusage dauerhaft. Nach einem
         // Neustart werden erteilte und laufende Schritte zu „unbekannt“.
         d_sichern(b.platzbuch, true)?
+        b.budget.sync()?
         b.orders.put(k, Auftrag { step: a, phase: .Granted, ..e })?
         return reply
     }

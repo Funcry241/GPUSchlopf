@@ -1,4 +1,7 @@
-GpuSchlopf r21 · TENTAKEL 1.1
+GpuSchlopf r24 · Blood 0.0.26 · TENTAKEL 1.1
+
+Vor dem Wechsel README.md lesen. Nur bei beendetem Dienst sichern.
+Der r21-Tray kann das neue Zeitbuch mit T-Einträgen nicht lesen.
 
 Für diese Fassung gilt TENTAKEL.md. Der folgende Einzeltest ist ausschließlich historisch.
 

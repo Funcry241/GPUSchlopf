@@ -8,6 +8,11 @@ pub service Sensor {
 }
 
 priv const MS: u64 = 1_000_000
+priv const MAX_ALTER: u64 = 250 * MS
+
+fn veraltet(beginn: u64, jetzt_ns: u64) -> bool {
+    jetzt_ns < beginn || jetzt_ns - beginn >= MAX_ALTER
+}
 
 linear struct Wartet { id: u64, f: [u64; 8], antwort: std.sync.Sink<[u64; 8]> }
 
@@ -27,6 +32,7 @@ pub linear struct Kern {
     epoch: u64
     zahl: u64 = 0
     faeden: Vec<std.sys.Thread<()>>
+    tray: TraySchutz = TraySchutz {}
 }
 
 fn Kern.anstossen(k: Kern) fails { Halt } {
@@ -63,7 +69,7 @@ pub fn Kern.request(mut k: Kern, id: u64, f: [u64; 8], antwort: std.sync.Sink<[u
     }
     let frisch = match op {
         1 | 3 | 20 | 21 | 22 | 23 | 24 => true,
-        2 | 7 | 10 | 12 => alter >= 250 * MS,
+        2 | 7 | 10 | 12 => alter >= MAX_ALTER,
         _ => false,
     }
     if !frisch { return .Some(k.dispatch(id, f)?) }
@@ -75,8 +81,12 @@ pub fn Kern.request(mut k: Kern, id: u64, f: [u64; 8], antwort: std.sync.Sink<[u
     .None
 }
 
-pub fn Kern.measured(mut k: Kern, stamp: u64, beginn: u64, cards: Vec<Card>) needs { std.sys.Fs, std.sys.Clock, Sys, Netz } fails { Halt } {
+pub fn Kern.measured(mut k: Kern, stamp: u64, beginn: u64, mut cards: Vec<Card>) needs { std.sys.Fs, std.sys.Clock, Sys, Netz } fails { Halt } {
     if cards.len() > 10 { fail Halt { text: "Ungültige Dienstmessung" } }
+    // Auch vorgezogene und reine Statusmessungen können laufende Arbeit sperren.
+    // Eine spätere gute Messung darf diesen Befund nicht aufheben.
+    if veraltet(beginn, std.sys.Clock.now()) { cards = [] }
+    k.buch.waermeschutz(cards)
     // Eine inzwischen angeforderte frische Messung hat ihren eigenen Auftrag.
     // Ein vor dem Abmelden begonnenes Ergebnis ist ungültig.
     if k.voraus {
@@ -103,7 +113,19 @@ pub fn Kern.measured(mut k: Kern, stamp: u64, beginn: u64, cards: Vec<Card>) nee
     alle.drain_with() { move w =>
         let Wartet { id, f, antwort } = move w
         if fehler is .None {
-            let r = try { if nur_status { k.buch.dispatch(id, f, cards, stamp)? } else { k.dispatch(id, f)? } }
+            // Auch zwischen zwei Anfragen kann z. B. das Sichern der Bücher
+            // die Altersgrenze überschreiten. Vor jeder Freigabe erneut prüfen.
+            let r = try {
+                if f[0] >= 20 && f[0] <= 24 && veraltet(beginn, std.sys.Clock.now()) {
+                    let leer: [Card; 0] = []
+                    k.buch.waermeschutz(leer)
+                    k.buch.dispatch(id, f, leer, stamp)?
+                } else if nur_status {
+                    k.buch.dispatch(id, f, cards, stamp)?
+                } else {
+                    k.dispatch(id, f)?
+                }
+            }
             match r {
                 .Ok(a) => { let _ = antwort.try_send(a) }
                 .Err(e) => { fehler = .Some(e.clone()) }
@@ -182,15 +204,16 @@ priv fn gespraech(h: u64, kern: std.sync.Shared<std.sync.Mutex<Kern>>) needs { s
     let neu = gleich(g, [0, 5, 1, 1, 0, 0, 0, 0])
     let nur_lesen = gleich(g, [0, 5, 1, 1, 0, 1, 0, 0])
     if v == 5 && !neu && !nur_lesen && !gleich(g, [0, 5, 1, 0, 0, 0, 0, 0]) { return }
-    let (id, epoch) = kern.with_mutex { mut k =>
+    let (id, epoch, erlaubt, tray) = kern.with_mutex { mut k =>
         let id = k.epoch.wrapping_add(k.zahl)
         k.zahl = k.zahl + 1
-        (id, k.epoch)
+        (id, k.epoch, k.tray.zulassen(g), k.tray.aktiv)
     }
+    if !erlaubt { return }
     let gruss: [u64; 8] = if v == 5 { [0u64, v, epoch, id, 1, g[3], 0, g[5]] } else { [0u64, v, epoch, id, 0, 0, 0, 0] }
     if !senden(h, gruss) { return }
     let kanal: std.sync.Channel<[u64; 8]> = std.sync.Channel.new(1)
-    let r = try aufrufe(h, kern, id, v, nur_lesen, kanal)
+    let r = try aufrufe(h, kern, id, v, nur_lesen, kanal, tray)
     std.sync.Channel.release(move kanal)
     if r is .Err(e) { fail e.clone() }
     // Lesende Leitungen und abgelehnte Aufträge hinterlassen nichts.
@@ -200,7 +223,7 @@ priv fn gespraech(h: u64, kern: std.sync.Shared<std.sync.Mutex<Kern>>) needs { s
 }
 
 /// `true`, sobald auf dieser Leitung ein Auftrag angenommen wurde.
-priv fn aufrufe(h: u64, kern: std.sync.Shared<std.sync.Mutex<Kern>>, id: u64, v: u64, nur_lesen: bool, kanal: std.sync.Channel<[u64; 8]>) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Threads, Sys, Netz } fails { Halt } {
+priv fn aufrufe(h: u64, kern: std.sync.Shared<std.sync.Mutex<Kern>>, id: u64, v: u64, nur_lesen: bool, kanal: std.sync.Channel<[u64; 8]>, tray: bool) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Threads, Sys, Netz } fails { Halt } {
     let angenommen = false
     let antwort = kanal.sink()
     defer std.sync.Sink.release(move antwort)
@@ -212,7 +235,16 @@ priv fn aufrufe(h: u64, kern: std.sync.Shared<std.sync.Mutex<Kern>>, id: u64, v:
             if !senden(h, code(1)) { return angenommen }
             continue
         }
-        let sofort = kern.with_mutex { mut k => k.request(id, f, antwort)? }
+        // Zwischen Leerlaufprüfung und Dienstende darf auch eine bereits
+        // verbundene Arbeitsleitung keine weitere Zusage erhalten.
+        let (offen, sofort) = kern.with_mutex { mut k =>
+            if k.tray.beendet { (false, Option<[u64; 8]>.None) } else {
+                if tray { k.tray.antworten = k.tray.antworten + 1 }
+                (true, k.request(id, f, antwort)?)
+            }
+        }
+        if !offen { return angenommen }
+        defer { if tray { kern.with_mutex { mut k => k.tray.antworten = k.tray.antworten - 1 } } }
         let r = if sofort is .Some(x) { x } else {
             kanal.recv() catch { std.sync.ChannelClosed { .. } => return angenommen }
         }
@@ -335,7 +367,7 @@ priv fn betrieb(dir: str) -> Ende needs { Sensor, std.sys.Fs, std.sys.Clock, std
             let stamp = jetzt()
             let beginn = std.sys.Clock.now()
             let cards = Sensor.messen()
-            kern.with_mutex { mut k => k.measured(stamp, beginn, cards)? }
+            kern.with_mutex { mut k => k.measured(stamp, beginn, mut cards)? }
         }
     }
     if r is .Err(e) { anhalten(e.clone()) }

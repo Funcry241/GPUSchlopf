@@ -9,6 +9,7 @@ pub struct Platz {
     /// es keine Ausführungsrechte.
     hoch: u64 = 0
     tief: u64 = 0
+    halt: bool = false
     mib: u64 = 0
     pid: u64 = 0
     start: u64 = 0
@@ -184,6 +185,9 @@ fn Buch.platz(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64) -> [
         } else {
             p.getrennt = true
             b.plaetze.insert(id, p)
+            // Die einmalige Endmeldung kann bei aktivem Auftrag abgewehrt worden sein.
+            // Unter derselben Sperre prüfen. Nur ein belegt leerer Baum gibt frei.
+            b.beendet(id, stamp)?
         }
         return antwort
     }
@@ -221,19 +225,26 @@ fn Buch.platz(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64) -> [
         // Kurze Schritte begrenzen auch im Grundbudget die Reaktionszeit.
         // Bestehende Clients mit längeren Mindestfristen respektieren.
         if mindest <= EXTRA && c.temp is .Some(_) { wunsch = std.num.min(wunsch, EXTRA) }
-        let zeit = b.budget.rest(modell, stamp, wunsch)
+        // Nur TENTAKEL bindet die komplette Gerätekennung und darf lange Zusatzzeit buchen.
+        let tentakel = b.orders.offen(id) is .Some(_)
+        let erweitert = tentakel && c.free >= reserve(c) && b.frei(c, id, stamp)
+        let zeit = b.budget.available(modell, stamp, wunsch, erweitert)
+        let bonus = erweitert && zeit > 0 && !b.budget.fits(modell, stamp, zeit)
         let kurz = std.num.min(wunsch, EXTRA)
-        let bonus = zeit < mindest && mindest <= EXTRA && b.frei(c, id, stamp) && b.budget.allowed(modell, stamp, kurz, true)
-        if bonus { zeit = kurz }
+        if !tentakel && zeit < mindest && mindest <= EXTRA && b.frei(c, id, stamp) && b.budget.allowed(modell, stamp, kurz, true) {
+            zeit = kurz
+            bonus = true
+        }
         if zeit < mindest {
             if b.plan.waiting_on(p.bus, stamp, id) { return code(4) }
-            return [3, b.budget.warten(modell, stamp, mindest), 0, 0, 0, 0, 0, 0]
+            return [3, b.budget.warten_mit(modell, stamp, mindest, erweitert), 0, 0, 0, 0, 0, 0]
         }
         // Erst das volle Fenster buchen, dann rechnen. Ein Absturz dazwischen
         // kostet Rechenzeit, schenkt aber keine.
-        antwort[2] = b.budget.book(modell, stamp, zeit, bonus)?
+        let grund = if bonus { b.budget.rest(modell, stamp, zeit) } else { zeit }
+        antwort[2] = b.budget.reserve(modell, stamp, zeit, bonus)?
         b.plan.grant(id, p.bus, modell)
-        if bonus { b.plan.zusatz(p.bus, zeit) }
+        if bonus { b.plan.zusatz(p.bus, zeit - grund) }
         p.halten_bis = .Some(halten)
         antwort[1] = zeit
         p.modell = modell

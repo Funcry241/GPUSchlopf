@@ -52,6 +52,7 @@ priv fn befehl(mut b: gpuschlopf.Buch, k: [u64; 8]) -> [u64; 8] needs { std.sys.
             if !holen(mut p, 64) { return z }
             let f = gpuschlopf.zeile(p.view_of(), 0)
             let c = karten(k[3]) ?? []
+            if f[0] >= 20 && f[0] <= 24 { b.waermeschutz(c) }
             if k[0] == 1 { b.handle(k[1], f, c, k[2])? } else { b.dispatch(k[1], f, c, k[2])? }
         }
         3 => {
@@ -76,6 +77,10 @@ priv fn befehl(mut b: gpuschlopf.Buch, k: [u64; 8]) -> [u64; 8] needs { std.sys.
         }
         8 => {
             z[0] = b.budget.rest(k[1], k[2], k[3])
+            z
+        }
+        9 => {
+            z[0] = if b.leer(k[1]) { 1 } else { 0 }
             z
         }
         _ => z,

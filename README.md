@@ -1,16 +1,18 @@
-# GpuSchlopf r21
+# GpuSchlopf r24
 
-Der Dienst, die Anzeige und die Statusabfragen sind in Blood geschrieben. Aufbau, Einrichtung und Prüfung stehen in [blood/README.md](blood/README.md). Rust-Projekte binden weiterhin die Bibliothek aus `src/` ein, Schnittstelle und Datenbestand sind unverändert. Der fertige Tray enthält bis zu einem Neubau noch den Rust-Dienst aus r21.
+Der [Blood-Dienst](blood/README.md) übernimmt die Regeln der lokalen Stände r22 bis r24. Der Rust-Client spricht weiterhin [TENTAKEL 1.1.0](TENTAKEL.md) über Transport 5. Auch Protokolle 3 und 4 bleiben verfügbar.
 
-[Tray 1.0 für Windows x64](Tray/README.md) startet GpuSchlopf ohne Konsolenfenster. Nach dem ersten Dienststatus ist der Autostart für das eigene Windows-Konto standardmäßig aktiv. Über **Einstellungen → Mit Windows starten** lässt er sich dauerhaft ausschalten. Der bisherige Konsolenstart bleibt separat verfügbar.
+- Ein Modell erhält in zehn gleitenden Minuten 180 Sekunden, auf einer freien, ausreichend kühlen Karte über TENTAKEL insgesamt bis zu 360 Sekunden. Jede Buchung zählt auch bei späterer Konkurrenz.
+- Neue Plätze und Schritte benötigen höchstens 60 °C. Ab 70 °C oder bei Verlust des Messwerts sperrt die nächste Messung das offene Fenster. Der Client muss die Arbeit selbst überwachen und kontrolliert abbrechen.
+- Endet der Prozessbaum vor der Leitung, prüft der Dienst ihn beim Trennen erneut. Ein freier Platz und der belegte Ausgang eines Auftrags bleiben zwei getrennte Aussagen.
 
-[TENTAKEL 1.1](TENTAKEL.md) ergänzt Transport 5 um eine reine Statusleitung. Die bisherigen Wege 3 und 4 bleiben erhalten. Die r21-Konsolenversion bestand den Windows-Selbsttest und meldete auf dem Zielrechner eine betriebsbereite GPU. Die Tray-Anzeige, die Anmeldung mit Autostart und die echte Modellberechnung bleiben auf Windows zu prüfen.
+## Wechsel und Rückkehr
 
-r21 ist der eingefrorene Quellstand für TENTAKEL 1.1.0. Der Vertrag in TENTAKEL.md, die Beispielantworten und die Tests bilden die Referenz. Änderungen am Dienst erfordern einen neuen, getrennt geprüften Stand. Keine automatische Aktualisierung. Bei einem Wechsel den alten Ordner getrennt behalten und die gemeinsamen Betriebsdaten im Stillstand sichern. Vor der produktiven Nutzung müssen echte GPU-Arbeit einschließlich Fehlerbehandlung und Konkurrenz auf dem Zielrechner geprüft sein.
+Vor dem Wechsel alle Aufträge klären, Modellprozesse und Dienst regulär beenden und das **gesamte** Betriebsverzeichnis im Stillstand sichern. r24 liest alte Buchungen und die neuen T-Einträge aus r22 bis r24. Nach einer T-Buchung kann r21 das Zeitbuch nicht mehr öffnen. Keine Einzeldateien löschen oder zurücksetzen. Für die Rückkehr einen kompatiblen Dienst verwenden. Ein alter Sicherungsstand kann neuere Zusagen verlieren.
 
-Seit r19 schreibt GpuSchlopf pro vollständig gemeldetem Schritt einen dauerhaften Eintrag ins TENTAKEL-Auftragsbuch. Die Zeit- und Platzbuchung bleibt getrennt. Siehe TENTAKEL.md für das Wiederanlaufverhalten.
+Der [Tray 1.0](Tray/README.md) aus dem Repository verwendet weiterhin Rust r21. Ihn nicht auf einen neueren gemeinsamen Datenbestand ansetzen. Die Umstellung des Windows-Hosts erfolgt separat. Die Konsolenversion wird mit `Dienst starten.cmd` aus den Quellen gebaut. Niemals einen zweiten Dienst parallel starten.
 
-Der [Prüfstand für TENTAKEL](tests/blood/README.md) untersucht verspätete Antworten, Neustarts, Prozessende und die Übergabe eines Rechenfensters an einen zweiten Client. Die beiden Modelle lassen sich getrennt vom Dienst ausführen.
+Der [Prüfstand für TENTAKEL](tests/blood/README.md) untersucht verspätete Antworten, Neustarts, Prozessende und die Übergabe eines Rechenfensters an einen zweiten Client. Die beiden Modelle lassen sich getrennt vom Dienst ausführen. Die Tests verwenden simulierte Karten. Vor dem Einsatz sind echte GPU-Arbeit, Ollama und Dauerbetrieb auf dem Zielrechner zu prüfen.
 
 Der historische Papierlauf für PR 799 ist keine aktuelle Einbauanweisung. Kein Start von DepotSchlopf für die Schnittstellenprüfung erforderlich.
 

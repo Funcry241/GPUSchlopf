@@ -1,10 +1,10 @@
-/// Rechenzeit je Modell: höchstens 180 s in 10 gleitenden Minuten, auf einer
-/// freien kühlen Karte darüber hinaus kurze Zusatzfenster. Jede Buchung steht
-/// vor der Zusage im Zeitbuch.
+/// Je Modell 180 s in 10 gleitenden Minuten, bei Freigabe bis 360 s.
+/// Auch dann dauert ein einzelner Schritt höchstens 180 s.
 namespace gpuschlopf
 
 pub const FENSTER: u64 = 600_000
 pub const LIMIT: u64 = 180_000
+priv const DOUBLE: u64 = 2 * LIMIT
 pub const EXTRA: u64 = 20_000
 
 /// Ein Rechenfenster und die Summe aller früheren.
@@ -93,7 +93,9 @@ pub fn Budget.open(dir: str) -> Budget needs { std.sys.Fs } fails { Halt } {
 
 priv fn zeile_lesen(mut verlauf: Map<u64, Verlauf>, mut origin: u64, t: [u8]) fails { Halt } {
     let marke: u8 = if t.len() >= 2 && t[1] == 32 { t[0] } else { 0 }
-    let rest = if marke == 43 || marke == 42 { t[2..t.len()] } else { t }
+    let alt = marke == 42 // * bis r21
+    let erweitert = marke == 84 // T ab r22
+    let rest = if marke == 43 || alt || erweitert { t[2..t.len()] } else { t }
     let .Some(v) = zahlen(rest) else { fail Halt { text: "Zeitbuch beschädigt" } }
     if marke == 43 {
         if v.len() != 2 { fail Halt { text: "Zeitnachtrag beschädigt" } }
@@ -126,7 +128,17 @@ priv fn zeile_lesen(mut verlauf: Map<u64, Verlauf>, mut origin: u64, t: [u8]) fa
         origin = std.num.max(origin, end)
         return
     }
-    if !erlaubt_nach(verlauf, v[0], start, end.saturating_sub(start), marke == 42) {
+    let dauer = end.saturating_sub(start)
+    // Frühere Stern-Buchungen konnten die neue Gesamtgrenze überschreiten.
+    // Sie zählen beim Wiederanlauf voll, gewähren aber kein neues Fenster.
+    if alt {
+        if dauer == 0 || dauer > EXTRA { fail Halt { text: "Zeitfolge ungültig" } }
+        if verlauf.get_view(v[0]) is .Some(h) {
+            if h.letzter() is .Some(x) {
+                if x.b > start { fail Halt { text: "Zeitfolge ungültig" } }
+            }
+        }
+    } else if !erlaubt_nach(verlauf, v[0], start, dauer, erweitert) {
         fail Halt { text: "Zeitfolge ungültig" }
     }
     origin = std.num.max(origin, start)
@@ -138,21 +150,37 @@ priv fn merken(mut verlauf: Map<u64, Verlauf>, m: u64, a: u64, b: u64) {
     let _ = verlauf.modify(m) { mut h => h.push(a, b) }
 }
 
-priv fn erlaubt_nach(verlauf: Map<u64, Verlauf>, m: u64, t: u64, d: u64, bonus: bool) -> bool {
-    if t > std.u64.MAX - d { return false }
-    if d == 0 || d > (if bonus { EXTRA } else { LIMIT }) { return false }
+/// Pro Modell läuft höchstens ein Fenster. Die Summe innerhalb des neuen
+/// Fensters fällt nie, deshalb genügt die Prüfung an seinem Ende.
+priv fn erlaubt_nach(verlauf: Map<u64, Verlauf>, m: u64, t: u64, d: u64, erweitert: bool) -> bool {
+    if d == 0 || d > LIMIT || t > std.u64.MAX - d { return false }
     let .Some(h) = verlauf.get_view(m) else { return true }
     let .Some(x) = h.letzter() else { return true }
-    x.b <= t && (bonus || h.used((t + d).saturating_sub(FENSTER)) <= LIMIT - d)
+    let grenze = if erweitert { DOUBLE } else { LIMIT }
+    x.b <= t && h.used((t + d).saturating_sub(FENSTER)) <= grenze - d
 }
 
-/// Pro Modell läuft höchstens ein Fenster. Im neuen Fenster steigt die Summe
-/// höchstens linear und fällt nie, deshalb genügt die Prüfung an seinem Ende.
+/// Ältere Clients dürfen nur kurze Zusatzfenster anfragen.
 pub fn Budget.allowed(b: Budget, m: u64, t: u64, d: u64, bonus: bool) -> bool {
-    erlaubt_nach(b.verlauf, m, t, d, bonus)
+    (!bonus || d <= EXTRA) && erlaubt_nach(b.verlauf, m, t, d, bonus)
 }
 
 pub fn Budget.fits(b: Budget, m: u64, t: u64, d: u64) -> bool { b.allowed(m, t, d, false) }
+
+/// Für die Anzeige zählen verstrichene Zeit und ein laufender Überzug.
+pub fn Budget.elapsed_ms(b: Budget, m: u64, t: u64, aktiv: bool) -> u64 {
+    let .Some(h) = b.verlauf.get_view(m) else { return 0 }
+    let links = t.saturating_sub(FENSTER)
+    let zeit = h.used(links).saturating_sub(h.used(t))
+    if aktiv {
+        if h.letzter() is .Some(x) { return zeit + t.saturating_sub(std.num.max(x.b, links)) }
+    }
+    zeit
+}
+
+pub fn Budget.sync(b: Budget) needs { std.sys.Fs } fails { Halt } {
+    d_sichern(b.log, true)?
+}
 
 priv fn Budget.offen(b: Budget) -> str {
     if b.kurz is .Some(k) { "${b.kurz_m} ${k.a} ${k.b}\n" } else { "" }
@@ -193,9 +221,14 @@ pub fn Budget.pause(mut b: Budget, m: u64, t: u64) needs { std.sys.Fs } fails { 
 }
 
 pub fn Budget.book(mut b: Budget, m: u64, t: u64, d: u64, bonus: bool) -> u64 needs { std.sys.Fs } fails { Halt } {
-    if !b.allowed(m, t, d, bonus) { fail Halt { text: "Zeitbudget" } }
+    if bonus && d > EXTRA { fail Halt { text: "Zusatzfenster" } }
+    b.reserve(m, t, d, bonus)?
+}
+
+pub fn Budget.reserve(mut b: Budget, m: u64, t: u64, d: u64, bonus: bool) -> u64 needs { std.sys.Fs } fails { Halt } {
+    if !erlaubt_nach(b.verlauf, m, t, d, bonus) { fail Halt { text: "Zeitbudget" } }
     let end = t + d
-    let marke = if bonus { "* " } else { "" }
+    let marke = if bonus { "T " } else { "" }
     let offen = b.offen()
     b.kurz = .None
     d_schreiben(b.log, "$offen$marke$m $t $end\n")?
@@ -215,28 +248,36 @@ pub fn Budget.close(mut b: Budget, m: u64, start: u64, end: u64) needs { std.sys
 
 /// Größte jetzt mögliche Dauer bis zum Wunsch, 0 ohne Restzeit.
 pub fn Budget.rest(b: Budget, m: u64, t: u64, wunsch: u64) -> u64 {
+    b.available(m, t, wunsch, false)
+}
+
+pub fn Budget.available(b: Budget, m: u64, t: u64, wunsch: u64, erweitert: bool) -> u64 {
     let w = std.num.min(wunsch, LIMIT)
-    if b.fits(m, t, w) { return w }
+    if erlaubt_nach(b.verlauf, m, t, w, erweitert) { return w }
     let ja: u64 = 0
     let nein = w + 1
     while nein - ja > 1 {
         let d = ja + (nein - ja) / 2
-        if b.fits(m, t, d) { ja = d } else { nein = d }
+        if erlaubt_nach(b.verlauf, m, t, d, erweitert) { ja = d } else { nein = d }
     }
     ja
 }
 
 /// Zeit, bis diese Dauer wieder möglich ist.
 pub fn Budget.warten(b: Budget, m: u64, t: u64, dauer: u64) -> u64 {
+    b.warten_mit(m, t, dauer, false)
+}
+
+pub fn Budget.warten_mit(b: Budget, m: u64, t: u64, dauer: u64, erweitert: bool) -> u64 {
     let ende: u64 = 0
     if b.verlauf.get_view(m) is .Some(h) {
         if h.letzter() is .Some(x) { ende = x.b.saturating_sub(t) }
     }
     let nein: u64 = 0
-    let ja = ende + FENSTER
+    let ja = ende.saturating_add(FENSTER)
     while ja - nein > 1 {
         let w = nein + (ja - nein) / 2
-        if b.fits(m, t + w, dauer) { ja = w } else { nein = w }
+        if erlaubt_nach(b.verlauf, m, t.saturating_add(w), dauer, erweitert) { ja = w } else { nein = w }
     }
     ja
 }

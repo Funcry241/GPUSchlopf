@@ -124,6 +124,10 @@ impl Buch {
     pub fn rest(&mut self, modell: u64, t: u64, wunsch: u64) -> u64 {
         self.ruf([8, modell, t, wunsch], None).unwrap()[0]
     }
+    /// Nur beobachten. Ein Abgleich würde den zu prüfenden Platz selbst freigeben.
+    pub fn baum_leer(&mut self, id: u64) -> bool {
+        self.ruf([9, id, 0, 0], None).unwrap()[0] == 1
+    }
     pub fn fits(&mut self, modell: u64, t: u64, dauer: u64) -> bool {
         self.rest(modell, t, dauer) == dauer
     }
