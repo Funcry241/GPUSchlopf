@@ -151,8 +151,11 @@ mit realistischem Datenumfang, einer Referenz und überprüftem Ergebnis.
    von Blood, Bibliotheken, Treibern oder externen Prozessen benennen. Andere Sprachen oder native Bibliotheken vor
    dem Einsatz gemeinsam bewerten. CUDA und PTX bleiben vorerst außen vor.
 6. Bei Konkurrenz je Modell drei Minuten je gleitenden zehn Minuten.
-   Auf freier Karte sind weitere Pakete bis 20 s erlaubt. Jede Sekunde zählt.
-   Ab 70 °C am Paketwechsel pausieren. Ohne Temperatur keine Zusatzzeit. Ohne Auftrag schlafen die
+   Über TENTAKEL bei freier Karte insgesamt bis sechs Minuten. Kurze
+   Übergaben und ältere Protokolle bleiben auf Zusatzpakete bis 20 s beschränkt.
+   Jede Sekunde zählt. Neue TENTAKEL-Plätze und Schritte nur bis 60 °C.
+   Ab 70 °C oder bei Sensorausfall das aktive Fenster bei der nächsten
+   Messung sperren. Ohne Temperatur keine Zusatzzeit. Ohne Auftrag schlafen die
    Modelle. Speicher bei Bedarf freigeben. Bereitschaft und Entladen anhand von
    Energiebedarf und Wiederanlaufkosten vergleichen.
 

@@ -28,7 +28,8 @@ pub fn status_json(client: u64, auftrag: Option<u64>, f: [u64; 8]) -> Option<str
     let v = f[6]
     let schritt = f[7]
     if f[0] != 0 || client == 0 || f[3] == 0 || f[3] > 5000 || (auftrag is .Some(_)) != (p != 0) { return .None }
-    let (zustand, grund): (str, str) = match z * 10 + std.num.min(g, 9) {
+    if z < 1 || z > 4 || g < 1 || g > 7 { return .None }
+    let (zustand, grund): (str, str) = match z * 10 + g {
         11 => ("bereit", "funktionspruefung_ok"),
         25 if p == 3 => ("laeuft", "eigener_auftrag"),
         32 => ("eingeschraenkt", "belegt"),
@@ -56,18 +57,40 @@ pub fn status_json(client: u64, auftrag: Option<u64>, f: [u64; 8]) -> Option<str
 
 priv fn janein(n: u64) -> str { match n { 0 => "false", 1 => "true", _ => "null" } }
 
-pub fn status_v1(dir: str, client: u64, auftrag: Option<u64>) -> str needs { std.sys.Fs, std.sys.Clock, Netz, Sys } fails { Halt } {
+priv fn status_rahmen(dir: str, client: u64, auftrag: Option<u64>) -> [u64; 8] needs { std.sys.Fs, std.sys.Clock, Netz, Sys } fails { Halt } {
     if client == 0 || (auftrag ?? 1) == 0 { fail Halt { text: "Ungültige TENTAKEL-Kennung" } }
     let h = anwaehlen(dienst_name(dir)?)
     if h == 0 { fail verloren() }
+    defer auflegen(h)
     let g = fragen(h, [0, 5, 1, 1, 0, 1, 0, 0])?
     if g[0] != 0 || g[1] != 5 || g[2] == 0 || g[3] == 0 || g[4] != 1 || g[5] != 1 || g[6] != 0 || g[7] != 1 {
         fail Halt { text: "Ungültige TENTAKEL-Antwort" }
     }
-    let r = fragen(h, [20, client, auftrag ?? 0, 0, 0, 0, 0, 0])?
-    auflegen(h)
+    fragen(h, [20, client, auftrag ?? 0, 0, 0, 0, 0, 0])?
+}
+
+pub fn status_v1(dir: str, client: u64, auftrag: Option<u64>) -> str needs { std.sys.Fs, std.sys.Clock, Netz, Sys } fails { Halt } {
+    let r = status_rahmen(dir, client, auftrag)?
     let .Some(s) = status_json(client, auftrag, r) else { fail Halt { text: "Ungültige TENTAKEL-Antwort" } }
     s
+}
+
+/// Einmaliger Status beim Update, nur über die Leseleitung.
+pub fn pruefstatus(dir: str) -> bool needs { std.sys.Fs, std.sys.Clock, Netz, Sys } fails { Halt } {
+    let r = status_rahmen(dir, 1, .None)?
+    (r[1] == 1 || r[1] == 3) && status_json(1, .None, r) is .Some(_)
+}
+
+/// Fordert beim bisherigen Dienst genau einen regulären Abgleich an.
+/// Der Rückgabewert bestätigt nur die Anfrage, kein bestimmtes Prozessende.
+pub fn abgleichen(dir: str) needs { std.sys.Fs, std.sys.Clock, Netz, Sys } fails { Halt } {
+    let h = anwaehlen(dienst_name(dir)?)
+    if h == 0 { fail verloren() }
+    defer auflegen(h)
+    let g = fragen(h, [0, 3, 0, 0, 0, 0, 0, 0])?
+    if g[0] != 0 || g[1] != 3 || g[2] == 0 || g[3] == 0 { fail verloren() }
+    let r = fragen(h, code(1))?
+    if r[0] != 0 { fail verloren() }
 }
 
 /// Lagebild aus der Datei des laufenden Dienstes, `None` während einer Änderung.

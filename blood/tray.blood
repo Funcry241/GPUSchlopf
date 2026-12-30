@@ -1,0 +1,92 @@
+/// Momentaufnahme für den Tray. Keine Treiberabfrage und kein Zugriff auf
+/// die Historie abgeschlossener Aufträge.
+namespace gpuschlopf
+
+/// Vom Host vor der ersten Verbindung unter der Kernsperre einzurichten.
+/// Die Konsole benötigt weder einen zweiten Besitzer noch Antwortzählung.
+pub struct TraySchutz {
+    aktiv: bool = false
+    pruefstart: bool = false
+    beendet: bool = false
+    antworten: u64 = 0
+}
+
+pub fn TraySchutz.zulassen(s: TraySchutz, gruss: [u64; 8]) -> bool {
+    !s.beendet && (!s.pruefstart || gleich(gruss, [0, 5, 1, 1, 0, 1, 0, 0]))
+}
+
+/// Erst nach G und erfolgreicher eigener Statusprobe zum Normalbetrieb wechseln.
+pub fn TraySchutz.freigeben(mut s: TraySchutz, status_ok: bool) -> bool {
+    if s.beendet || !s.aktiv || !s.pruefstart || !status_ok { return false }
+    s.pruefstart = false
+    true
+}
+
+fn TraySchutz.stoppen(mut s: TraySchutz, belegt: bool, wartet: bool) -> bool {
+    if !s.aktiv || s.beendet || belegt || wartet || s.antworten != 0 { return false }
+    s.beendet = true
+    true
+}
+
+/// Q und Verlust der Oberfläche nutzen dieselbe unwiderrufliche Sperre.
+pub fn Kern.tray_stopp(mut k: Kern) -> bool {
+    let belegt = k.buch.tray_busy()
+    let wartet = k.offen.len_linear() != 0
+    k.tray.stoppen(belegt, wartet)
+}
+
+/// Auch außerhalb von TENTAKEL kann ein Client noch Speicher halten.
+pub fn Buch.tray_busy(b: Buch) -> bool {
+    b.items.len() != 0 || b.plaetze.len() != 0 || b.orders.active.len() != 0
+}
+
+/// Fehler haben Vorrang vor laufenden Aufträgen, diese vor Wartezuständen.
+pub fn Buch.tray_state(b: Buch, cards: [Card]) -> u64 needs { std.sys.Fs, Sys } {
+    let zustand = b.status(Schluessel { c: 1, j: 0 }, cards)[1]
+    if zustand == 4 { return 4 }
+    if b.tray_busy() { zustand = 3 }
+    for k in b.orders.active.values_view() {
+        match b.status(k, cards)[1] {
+            4 => return 4,
+            2 => { zustand = 2 }
+            _ => {}
+        }
+    }
+    zustand
+}
+
+/// Mehrere Clients desselben Modells teilen sich eine Zeile und ein Budget.
+pub fn Buch.tray_budget(b: Buch) -> str needs { std.sys.Clock } {
+    if b.orders.active.len() == 0 { return "" }
+    let at = b.tick()
+    let modelle: Set<u64> = Set.new()
+    for k in b.orders.active.values_view() {
+        if b.orders.entries.get_view(k) is .Some(e) { let _ = modelle.insert(e.model) }
+    }
+    let ids = modelle.items_view().to_vec()
+    ids.sort()
+    let out = "|Rechenzeit je Modell in 10 min (180 s, bei Freigabe bis 360 s)"
+    for i in 0u64..std.num.min(ids.len(), 5) {
+        let m = ids[i]
+        let ms = b.budget.elapsed_ms(m, at, b.rechnet(m))
+        out.push("|Modell $m: ${ms / 1000},${dreistellig(ms % 1000)} s")
+    }
+    if ids.len() > 5 { out.push("|Weitere Modelle: ${ids.len() - 5}") }
+    out
+}
+
+/// Statuszeile des Buchs ohne Zeilenumbruch. Den Ausfall des Dienstes selbst
+/// muss der Host unabhängig vom letzten Buchzustand melden.
+pub fn Buch.tray_zeile(b: Buch, cards: [Card], alter_ms: u64) -> str needs { std.sys.Clock, std.sys.Fs, Sys } {
+    let out = "S${b.tray_state(cards)} $alter_ms"
+    if cards.len() == 0 { out.push("|Keine GPU-Messwerte verfügbar") }
+    for c in cards {
+        let temp = if c.temp is .Some(t) { "$t" } else { "–" }
+        let mem = if c.total > 0 && c.free <= c.total { "${c.total - c.free} / ${c.total} MiB" } else { "–" }
+        let pci: Vec<u8> = []
+        pci.push_hex(c.bus, 8, .Upper)
+        out.push("|$temp °C · $mem · PCI ${pci.to_str() ?? "–"}")
+    }
+    out.push(b.tray_budget())
+    out
+}

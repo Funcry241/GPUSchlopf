@@ -2,6 +2,17 @@
 /// in ../tests am gebauten Programm.
 namespace gpuschlopf
 
+test "Die Altersgrenze der Messung gilt einschließlich 250 ms" {
+    assert !veraltet(7, 250_000_006)
+    assert veraltet(7, 250_000_007)
+    assert veraltet(7, 6)
+}
+
+test "Unbekannte Zustände und Gründe sind keine gültige Statusprobe" {
+    assert status_json(1, .None, [0, std.u64.MAX, 1, 5000, 0, 2, 2, 0]) is .None
+    assert status_json(1, .None, [0, 1, std.u64.MAX, 5000, 0, 2, 2, 0]) is .None
+}
+
 test "Sitzungsnachweis nur bei belegtem Wechsel" {
     let gut = std.bytes.of_str("4 700 4294967291 -701")
     let b = beleg_lesen(gut) ?? (0, 0)
