@@ -531,3 +531,24 @@ fn stundenvergleich() {
         assert!(laden < 2000);
     }
 }
+
+#[test]
+fn diagnose_zaehlt_nur_entscheidungen_seit_start() {
+    let dir = ordner("diagnose");
+    let mut b = Buch::open(&dir).unwrap();
+    assert_eq!(ruf(&mut b, 2, 0, &[16]), [0; 8]);
+    assert_eq!(ruf(&mut b, 1, 0, &[13])[0], 1);
+    let mut k = bereit(&mut b, 1);
+    assert_eq!(ruf(&mut b, 1, 0, &[12, 42, 500, 100])[0], 0);
+    assert_eq!(ruf(&mut b, 1, 1, &[13])[0], 0);
+    assert_eq!(ruf(&mut b, 2, 1, &[16]), [0, 1, 1, 1, 1, 1, 13, 1]);
+    assert_eq!(ruf(&mut b, 1, 2, &[11, k.id() as u64])[0], 1);
+    assert_eq!(ruf(&mut b, 2, 2, &[16]), [0, 1, 1, 1, 1, 2, 11, 8]);
+    k.kill().unwrap();
+    k.wait().unwrap();
+    drop(b);
+    let mut b = Buch::open(&dir).unwrap();
+    assert_eq!(ruf(&mut b, 2, 3, &[16]), [0; 8]);
+    drop(b);
+    fs::remove_dir_all(dir).unwrap();
+}

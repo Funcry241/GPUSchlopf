@@ -56,7 +56,7 @@ fn kind_haelt_platz_und_vorhandenes_kind_verhindert_zusage() {
             ..Default::default()
         }]
     });
-    let c = Client::connect(&dir).unwrap();
+    let mut c = Client::connect(&dir).unwrap();
     for vorher in [false, true] {
         let mut p = Platz::anfragen(&d, &[20480]).unwrap();
         let mut server = start(&d, "server");
@@ -69,6 +69,7 @@ fn kind_haelt_platz_und_vorhandenes_kind_verhindert_zusage() {
         warten(|| d.join("lebt").exists());
         if vorher {
             assert_eq!(p.besitzer(server.id()), Err(Absage::Ungueltig));
+            assert_eq!(c.modelldiagnose().unwrap().unwrap()[6..], [11, 6]);
         }
         server.kill().unwrap();
         server.wait().unwrap();

@@ -731,20 +731,26 @@ fn version_begrenzt_aufrufe() {
     let mut neu = Draht::neu(&d, [0, 4, 0, 0, 0, 0, 0, 0]);
     assert_eq!(alt.lesen().unwrap()[1], 3);
     assert_eq!(neu.lesen().unwrap()[1], 4);
+    let mut t = Draht::neu(&d, [0, 5, 1, 1, 0, 0, 0, 0]);
+    assert_eq!(t.lesen().unwrap()[1], 5);
+    let diagnose = [16, 0, 0, 0, 0, 0, 0, 0];
+    assert_eq!(t.ruf(diagnose), [1, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(alt.ruf(diagnose), [0; 8]);
     assert_eq!(alt.ruf([1, 0, 0, 0, 0, 0, 0, 0])[0], 0);
-    for op in [10, 11, 12, 13, 14, 16, 20, 21, 27, u64::MAX] {
+    for op in [10, 11, 12, 13, 14, 17, 20, 21, 27, u64::MAX] {
         assert_eq!(
             alt.ruf([op, 1, 100, 0, 0, 0, 0, 0]),
             [1, 0, 0, 0, 0, 0, 0, 0]
         );
     }
-    for op in [1, 2, 9, 14, 15, 20, 21, 27, u64::MAX] {
+    for op in [1, 2, 9, 14, 15, 16, 20, 21, 27, u64::MAX] {
         assert_eq!(
             neu.ruf([op, 1, 100, 0, 0, 0, 0, 0]),
             [1, 0, 0, 0, 0, 0, 0, 0]
         );
     }
     assert_eq!(neu.ruf([10, 1, 100, 0, 0, 0, 0, 0])[0], 0);
+    assert_eq!(alt.ruf(diagnose), [0, 1, 0, 0, 0, 0, 0, 0]);
 }
 /// Der Treiber wartet erst auf `weiter` und meldet jeden Beginn.
 fn gebremst(d: &Dir) -> (Dienst, mpsc::Receiver<()>, mpsc::Sender<u64>) {
