@@ -85,57 +85,76 @@ fn prozessende_im_fenster(b: &mut Buch, modell: Model, zeit: u64) {
 #[test]
 fn prozessende_nach_23_oder_24_schliesst_nur_das_fenster() {
     for start in [None, Some(4), Some(0)] {
-        let d = Dir::new();
-        let mut b = d.book();
-        let m = reserved(&mut b);
-        assert_eq!(op(&mut b, 111, STEP)[0], 0);
-        if let Some(code) = start {
-            let karte = if code == 4 {
-                Card { temp: None, ..CARD }
-            } else {
-                CARD
-            };
-            assert_eq!(measured(&mut b, START, &[karte])[0], code);
+        for k in [1, 2] {
+            pruefe_prozessende(k, start);
         }
-        let t = b.tick();
-        prozessende_im_fenster(&mut b, m, t);
-
-        // Die Leitung ist noch da. 20 unterscheidet Granted und Running.
-        assert_eq!(b.pending(1), BEGIN[4]);
-        let s = ask(&mut b);
-        let erwartet = if start == Some(0) {
-            (Some("unbekannt"), None)
-        } else {
-            (Some("wartet"), Some(false))
-        };
-        assert_eq!((s.auftragsstatus, s.ergebnis_verfuegbar), erwartet);
-        assert_eq!((s.ressourcen_frei, s.schritt), (Some(false), 1));
-        for f in [
-            STEP,
-            [23, 7, 9, 2, 1000, 100, 0, 0],
-            START,
-            [25, 7, 9, 1, 0, 0, 0, 0],
-        ] {
-            // Der Sensorverlust sperrt das offene Fenster auch für Folgeaufrufe.
-            let code = if start == Some(4) && matches!(f[0], 23 | 24) {
-                4
-            } else {
-                1
-            };
-            assert_eq!(op(&mut b, 111, f)[0], code, "{start:?} {f:?}");
-        }
-        assert_eq!(op(&mut b, 222, BEGIN)[0], 5);
-        // Auch die Auskunft „unbekannt“ nach 24 ist kein Leitungsverlust.
-        assert_eq!(op(&mut b, 333, END)[0], 1);
-        assert_eq!(op(&mut b, 111, [26, 7, 9, 0, 111, 0, 0, 0])[0], 0);
-        let s = ask(&mut b);
-        assert_eq!(
-            (s.auftragsstatus, s.ressourcen_frei),
-            (Some("abgebrochen"), Some(true))
-        );
-        assert_eq!(s.ergebnis_verfuegbar, Some(false));
-        assert_eq!(b.pending(1), 0);
     }
+}
+
+fn pruefe_prozessende(k: u64, start: Option<u64>) {
+    let d = Dir::new();
+    let mut b = d.book();
+    let m = reserved(&mut b);
+    let mut t = b.tick();
+    if k == 2 {
+        // Den ersten Schritt mit messbarer Laufzeit abschließen.
+        for f in [STEP, START] {
+            assert_eq!(b.handle(111, f, &[CARD], t).unwrap()[0], 0);
+        }
+        let ende = [25, 7, 9, 1, 0, 0, 0, 0];
+        assert_eq!(b.handle(111, ende, &[CARD], t + 1).unwrap()[0], 0);
+        t += 2;
+    }
+    let mut schritt = STEP;
+    let mut bestaetigen = START;
+    schritt[3] = k;
+    bestaetigen[3] = k;
+    assert_eq!(b.handle(111, schritt, &[CARD], t).unwrap()[0], 0);
+    if let Some(code) = start {
+        let karte = if code == 4 {
+            Card { temp: None, ..CARD }
+        } else {
+            CARD
+        };
+        assert_eq!(b.handle(111, bestaetigen, &[karte], t).unwrap()[0], code);
+    }
+    prozessende_im_fenster(&mut b, m, t);
+
+    // Die Leitung ist noch da. 20 unterscheidet Granted und Running.
+    assert_eq!(b.pending(1), BEGIN[4]);
+    let s = ask(&mut b);
+    let erwartet = if start == Some(0) {
+        (Some("unbekannt"), None)
+    } else {
+        (Some("wartet"), Some(false))
+    };
+    assert_eq!((s.auftragsstatus, s.ergebnis_verfuegbar), erwartet);
+    assert_eq!((s.ressourcen_frei, s.schritt), (Some(false), k));
+    for f in [
+        schritt,
+        [23, 7, 9, k + 1, 1000, 100, 0, 0],
+        bestaetigen,
+        [25, 7, 9, k, 0, 0, 0, 0],
+    ] {
+        // Der Sensorverlust sperrt das offene Fenster auch für Folgeaufrufe.
+        let code = if start == Some(4) && matches!(f[0], 23 | 24) {
+            4
+        } else {
+            1
+        };
+        assert_eq!(op(&mut b, 111, f)[0], code, "Schritt {k}, {start:?} {f:?}");
+    }
+    assert_eq!(op(&mut b, 222, BEGIN)[0], 5);
+    // Auch die Auskunft „unbekannt“ nach 24 ist kein Leitungsverlust.
+    assert_eq!(op(&mut b, 333, END)[0], 1);
+    assert_eq!(op(&mut b, 111, [26, 7, 9, 0, 111, 0, 0, 0])[0], 0);
+    let s = ask(&mut b);
+    assert_eq!(
+        (s.auftragsstatus, s.ressourcen_frei),
+        (Some("abgebrochen"), Some(true))
+    );
+    assert_eq!(s.ergebnis_verfuegbar, Some(false));
+    assert_eq!(b.pending(1), 0);
 }
 
 // Beide Clients haben Platz, aber dasselbe Modell darf nur ein Fenster haben.

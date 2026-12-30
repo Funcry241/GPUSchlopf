@@ -30,7 +30,7 @@ die Modelle selbst nicht.
 | Modell | Zustände | Übergänge | Absichtliche Fehlervarianten |
 |---|---:|---:|---:|
 | [Ein Auftrag](tentakel_tests.blood) mit bis zu zwei Schritten | 43 | 104 | 12 |
-| [Zwei Clients](konkurrenz_tests.blood) mit derselben Modellkennung | 68 | 192 | 4 |
+| [Zwei Clients](konkurrenz_tests.blood) mit derselben Modellkennung | 68 | 252 | 4 |
 
 Die Breitensuche muss jeden erreichbaren Zustand des jeweiligen endlichen
 Modells prüfen. Die Tests verlangen bei jeder Fehlervariante die erwartete
@@ -43,6 +43,10 @@ Suche über alle denkbaren Dienstabläufe.
 - **Startbestätigung.** Lehnt der Dienst 24 wegen eines fehlenden Messwerts ab, bleibt das Fenster offen. Ohne erfolgreiche 24 kann 25 den Schritt nicht schließen. Für den Abbruch gilt nach nachgewiesenem Stillstand 26 mit der Ursprungssitzung.
 
 ### Prozessende während eines Schritts
+
+Die Gegenprobe am Dienst prüft alle drei Fälle in Schritt 1 und 2. Für
+Schritt 2 durchläuft sie zuerst 23, 24 und 25 mit Schritt 1 und demselben
+Prozess. Nach dem Prozessende muss 20 die jeweilige Schrittnummer behalten.
 
 Der kürzeste Fall ist `21 → 22 → 23(1) → Prozessende`. Sobald der Dienst den
 leeren Prozessbaum bestätigt, schließt er das Rechenfenster. Bei noch offener
@@ -61,6 +65,13 @@ auch den Platz frei. Bei einem Neustart ohne Abschluss bleibt der Ausgang
 unbekannt.
 
 ### Zwei Clients mit derselben Modellkennung
+
+Vor der ersten Zusage (Schritt 0) kann ein Client mit 26 abbrechen oder
+sein Prozess kann enden. Das Modell prüft beides vor der ersten Anfrage
+und nach einer abgewiesenen 23. In beiden Richtungen muss der Zustand
+des anderen Clients einschließlich seines Fensters unverändert bleiben.
+Das Modell beendet die Betrachtung des Prozesses bei leerem Baum und
+modelliert keine erneute Anmeldung.
 
 Beide Clients haben genügend Speicher. Der erste hat das Rechenfenster,
 der zweite erhält bei 23 zunächst Code 2. Nach 25, nach gültiger 26 auf
