@@ -12,7 +12,7 @@ Vor dem Wechsel alle Aufträge klären, Modellprozesse und Dienst regulär beend
 
 Der [Tray 1.0](Tray/README.md) aus dem Repository verwendet weiterhin Rust r21. Ihn nicht auf einen neueren gemeinsamen Datenbestand ansetzen. Die Umstellung des Windows-Hosts erfolgt separat. Die Konsolenversion wird mit `Dienst starten.cmd` aus den Quellen gebaut. Niemals einen zweiten Dienst parallel starten.
 
-Der [Prüfstand für TENTAKEL](tests/blood/README.md) untersucht verspätete Antworten, Neustarts und Konkurrenz. Die Tests verwenden simulierte Karten. Vor dem Einsatz sind echte GPU-Arbeit, Ollama und Dauerbetrieb auf dem Zielrechner zu prüfen.
+Der [Prüfstand für TENTAKEL](tests/blood/README.md) untersucht verspätete Antworten, Neustarts, Prozessende und die Übergabe eines Rechenfensters an einen zweiten Client. Die beiden Modelle lassen sich getrennt vom Dienst ausführen. Die Tests verwenden simulierte Karten. Vor dem Einsatz sind echte GPU-Arbeit, Ollama und Dauerbetrieb auf dem Zielrechner zu prüfen.
 
 Der historische Papierlauf für PR 799 ist keine aktuelle Einbauanweisung. Kein Start von DepotSchlopf für die Schnittstellenprüfung erforderlich.
 

@@ -21,16 +21,16 @@ Unter Windows kann der Python-Befehl `py -3` heißen. Der Testlauf arbeitet
 offline. Blood prüft die Modelle in der VM ohne Zugriff auf Geräte oder
 Betriebsdaten. Danach baut das Skript das Prüfprogramm des Dienstes und
 startet die TENTAKEL-Tests mit simulierten Karten und kurzlebigen
-Hilfsprozessen, einschließlich der drei Grenzfälle in
-[gegenprobe.rs](gegenprobe.rs). Diese drei laufen auch in der Windows-CI,
+Hilfsprozessen, einschließlich der fünf Tests in
+[gegenprobe.rs](gegenprobe.rs). Diese fünf laufen auch in der Windows-CI,
 die Modelle selbst nicht.
 
 ## Prüfumfang
 
 | Modell | Zustände | Übergänge | Absichtliche Fehlervarianten |
 |---|---:|---:|---:|
-| [Ein Auftrag](tentakel_tests.blood) mit bis zu zwei Schritten | 29 | 59 | 9 |
-| [Zwei Clients](konkurrenz_tests.blood) mit derselben Modellkennung | 41 | 96 | 2 |
+| [Ein Auftrag](tentakel_tests.blood) mit bis zu zwei Schritten | 43 | 104 | 12 |
+| [Zwei Clients](konkurrenz_tests.blood) mit derselben Modellkennung | 68 | 192 | 4 |
 
 Die Breitensuche muss jeden erreichbaren Zustand des jeweiligen endlichen
 Modells prüfen. Die Tests verlangen bei jeder Fehlervariante die erwartete
@@ -41,19 +41,54 @@ Suche über alle denkbaren Dienstabläufe.
 - **Annahme.** Die Platzanfrage 21 kann noch auf die Messung warten. Erst der dauerhafte Eintrag entscheidet, ob 21 oder die Sperre 27 gewinnt. Eine unbekannte Kennung bei 20 reicht für einen Ersatzstart nicht aus.
 - **Wiederanlauf.** Ein vor dem Neustart bewilligter Schritt 23 kann bereits gerechnet haben. Selbst wenn der Prozessbaum inzwischen beendet ist, bleibt der Ausgang ohne belegten Abschluss 26 unbekannt. Die Freigabe des Platzes und das Ergebnis sind getrennte Aussagen.
 - **Startbestätigung.** Lehnt der Dienst 24 wegen eines fehlenden Messwerts ab, bleibt das Fenster offen. Ohne erfolgreiche 24 kann 25 den Schritt nicht schließen. Für den Abbruch gilt nach nachgewiesenem Stillstand 26 mit der Ursprungssitzung.
-- **Konkurrenz.** Zwei Prozesse haben genügend Speicher für ihre Plätze. Für dieselbe Modellkennung darf nur ein Fenster offen sein. Weder Fristablauf noch Leitungsabbruch allein geben es frei. Nach 25 oder bestätigtem Prozessende muss der wartende Client unter den modellierten Bedingungen Schritt 1 noch anfragen können.
+
+### Prozessende während eines Schritts
+
+Der kürzeste Fall ist `21 → 22 → 23(1) → Prozessende`. Sobald der Dienst den
+leeren Prozessbaum bestätigt, schließt er das Rechenfenster. Bei noch offener
+Leitung hält er den Speicherplatz mit PID 0 reserviert. Die Auftragskennung
+und die bewilligte Schrittnummer bleiben erhalten. Für beide Schritte prüft
+das Modell die Auskunft von 20 nach dem Abgleich.
+
+| Stand beim Prozessende | Auftragsstatus | Ressourcen frei | Ergebnis verfügbar |
+|---|---|---|---|
+| Nach 23, ohne 24 oder nach abgewiesener 24 | wartet | nein | nein |
+| Nach erfolgreicher 24 | unbekannt | nein | unbekannt |
+
+In beiden Fällen darf der Client den Schritt weder erneut starten noch mit 25
+beenden. Der belegte Abschluss 26 auf der ursprünglichen Leitung gibt jetzt
+auch den Platz frei. Bei einem Neustart ohne Abschluss bleibt der Ausgang
+unbekannt.
+
+### Zwei Clients mit derselben Modellkennung
+
+Beide Clients haben genügend Speicher. Der erste hat das Rechenfenster,
+der zweite erhält bei 23 zunächst Code 2. Nach 25, nach gültiger 26 auf
+der aktiven Leitung oder nach bestätigtem Prozessende kann der zweite
+Client denselben Schritt erneut anfragen. Das Modell prüft beide Richtungen.
+Eine gültige 26 schließt das Fenster auch bei noch lebendem Prozess.
+Sein Speicherplatz bleibt dann belegt.
+
+Weder Fristablauf noch Leitungsabbruch allein öffnen das Fenster für den
+zweiten Client. Nach Leitungsverlust belegt eine nachgereichte 26 mit der
+Ursprungskennung den Ausgang. Das Fenster bleibt bis zum bestätigten
+Prozessende gesperrt. Eine falsche Ursprungskennung wird abgewiesen.
 
 ## Grenzen
 
 Das erste Modell fasst verbindliche Absagen zusammen und lässt wirkungslose
-Wiederholungen aus. Der Client behandelt eine erfolglose 24 als Anlass zum
+Wiederholungen aus. Eine falsche Erfolgsantwort ohne Zustandsänderung kann
+die Suche daher übersehen. Die Gegenproben prüfen die Antwortcodes direkt
+am Dienst, etwa bei einer erneuten 23 oder einer 26 mit falscher Sitzung.
+Der Client behandelt eine erfolglose 24 als Anlass zum
 Anhalten. Das Modell berücksichtigt auch, dass eine spätere 24 bei wieder
 gültigen Sensorwerten technisch möglich ist. Im zweiten Modell sind die
 erfolgreichen Meldungen 23 und 24 zusammengefasst. Beide Clients haben
 ausreichend Zeitbudget, jeder benötigt genau einen Schritt.
 
 Die Gegenproben steuern die Reihenfolge von Messung und Sperre, einen
-Sensorausfall und die Übergabe zwischen zwei Clients am gebauten Blood-Dienst.
+Sensorausfall, das Ende eines Hilfsprozesses und die Übergabe zwischen zwei
+Clients am gebauten Blood-Dienst. Sie prüfen 26 vor und nach erfolgreicher 24.
 Sie prüfen ausgewählte Abläufe aus den Modellen. Die vollständige Suche
 gilt nur für die Modelle. Sie setzt kooperierende Clients und intakte
 Betriebsbücher voraus. Treiber, echte GPU-Arbeit, beliebige Prozessbäume,
