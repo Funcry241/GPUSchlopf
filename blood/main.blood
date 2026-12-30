@@ -3,6 +3,8 @@
 /// `--host` für das Symbol neben der Uhr.
 namespace gpuschlopf
 
+fn dienst_revision() -> u8 { 24 }
+
 /// Treibersitzung als Sensor des Dienstes.
 priv layer Treiber(s: view Sitzung): Sensor needs { Nvml, std.sys.Clock } {
     fn messen() -> Vec<Card> { s.karten_lesen() }
@@ -83,7 +85,7 @@ priv fn anzeige() -> u8 needs { Nvml, Lader, Technik, Com, Sys, std.sys.Env, std
     let start = std.sys.Clock.now()
     let offen = try Sitzung.open()
     let t = std.sys.Clock.now()
-    let out = "GpuSchlopf r24 · 0.24.0 · Blood · "
+    let out = "GpuSchlopf r${dienst_revision()} · 0.24.0 · Blood · "
     out.push(if std.os.target() == .Windows { "windows" } else { "linux" })
     out.push(" x86_64\n${rechner()}Rechnerdaten: ${dauer(std.sys.Clock.now() - t)}\n")
     let s = match move offen {
@@ -167,7 +169,7 @@ pub fn main() -> u8 needs { std.sys.Threads } {
                 if wirt { sagen("E${e.text}\n") }
                 return e.code
             }
-            if a == "--revision" { return 24 }
+            if a == "--revision" { return dienst_revision() }
             if a == "--status-v1" || a == "--bilanz" || a == "--status" || a == "--abgleichen" { return abfrage(a) }
             anzeige()
         }

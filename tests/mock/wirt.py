@@ -63,8 +63,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     w = Wirt(env)
     z = w.warten("S1 ")
     assert "|40 °C · 512 / 8192 MiB · PCI 00000001|– °C · 512 / 24576 MiB · PCI 00000002" in z, z
+    stand = "||Dienst: r24 · Blood|Git-Commit: unbekannt"
+    assert z.endswith(stand), z
     w.sagen(b"R")
-    w.warten("A1 ")
+    assert w.warten("A1 ").endswith(stand)
     zweiter = subprocess.run([exe, "--host"], env=env, timeout=10, stdout=subprocess.PIPE)
     assert zweiter.returncode == 3 and zweiter.stdout.decode("utf-8").startswith("EGpuSchlopf läuft bereits")
 

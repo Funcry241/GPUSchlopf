@@ -100,7 +100,7 @@ static void render(wchar_t *msg){
  StringCchPrintfW(fresh,COUNT(fresh),L"GpuSchlopf · %ls\n%02u:%02u:%02u · %ls%ls",labels[state],t.wHour,t.wMinute,t.wSecond,gpu,next?L" +":L"");
  if(next)*next=L'|';
  for(wchar_t *p=gpu;*p;p++)if(*p==L'|')*p=L'\n';
- StringCchPrintfW(text,COUNT(text),L"%ls\n\nLetzte Messung am %02u.%02u. um %02u:%02u:%02u Uhr\nTemperatur · VRAM belegt / gesamt · PCI\n%ls\n\nDienstweite Anzeige · keine Startfreigabe",labels[state],t.wDay,t.wMonth,t.wHour,t.wMinute,t.wSecond,gpu);
+ StringCchPrintfW(text,COUNT(text),L"%ls\n\nLetzte Messung am %02u.%02u. um %02u:%02u:%02u Uhr\nTemperatur · VRAM belegt / gesamt · PCI\n%ls\nOberfläche: C\n\nDienstweite Anzeige · keine Startfreigabe",labels[state],t.wDay,t.wMonth,t.wHour,t.wMinute,t.wSecond,gpu);
  if(wcscmp(fresh,tip)){StringCchCopyW(tip,COUNT(tip),fresh);redraw();}
  if(welcome&&visible&&startup()){
    NOTIFYICONDATAW notice=ni;notice.uFlags=NIF_INFO;notice.dwInfoFlags=NIIF_INFO|NIIF_NOSOUND;
