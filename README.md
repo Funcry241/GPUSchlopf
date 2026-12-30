@@ -18,7 +18,7 @@ Das Ergebnis liegt unter `%LOCALAPPDATA%\Programs\GpuSchlopf`. Die Einrichtung l
 
 r24 liest alte Buchungen und die neuen T-Einträge aus r22 bis r24. Nach einer T-Buchung kann r21 das Zeitbuch unter `%LOCALAPPDATA%\.gpuschlopf` nicht mehr öffnen. Den alten Konsolendienst und den Tray mit r21 danach nicht mehr starten. Meldet sich eine neue Fassung nicht, stellt die Einrichtung den vorherigen Bau wieder her, dort ist es frühestens r24. Im Betriebsverzeichnis keine Einzeldateien löschen oder zurücksetzen. Ein alter Sicherungsstand kann neuere Zusagen verlieren.
 
-Der [Prüfstand für TENTAKEL](tests/blood/README.md) untersucht verspätete Antworten, Neustarts und Konkurrenz. Die Tests verwenden simulierte Karten. Vor dem Einsatz sind echte GPU-Arbeit, Ollama und Dauerbetrieb auf dem Zielrechner zu prüfen.
+Der [Prüfstand für TENTAKEL](tests/blood/README.md) untersucht verspätete Antworten, Neustarts, Prozessende und die Übergabe eines Rechenfensters an einen zweiten Client. Die beiden Modelle lassen sich getrennt vom Dienst ausführen. Die Tests verwenden simulierte Karten. Vor dem Einsatz sind echte GPU-Arbeit, Ollama und Dauerbetrieb auf dem Zielrechner zu prüfen.
 
 Der historische Papierlauf für PR 799 ist keine aktuelle Einbauanweisung. Kein Start von DepotSchlopf für die Schnittstellenprüfung erforderlich.
 
