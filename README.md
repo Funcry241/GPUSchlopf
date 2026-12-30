@@ -6,6 +6,8 @@ Der [Blood-Dienst](blood/README.md) übernimmt die Regeln der lokalen Stände r2
 - Neue Plätze und Schritte benötigen höchstens 60 °C. Ab 70 °C oder bei Verlust des Messwerts sperrt die nächste Messung das offene Fenster. Der Client muss die Arbeit selbst überwachen und kontrolliert abbrechen.
 - Endet der Prozessbaum vor der Leitung, prüft der Dienst ihn beim Trennen erneut. Ein freier Platz und der belegte Ausgang eines Auftrags bleiben zwei getrennte Aussagen.
 
+Für die Integration in ein Hauptprogramm gilt der [API-Vertrag](API.md) mit der [Ein-Patch-Regel](KODEX.md#eine-integration-genau-ein-patch-je-hauptprogramm).
+
 ## Einrichten und starten
 
 `Dienst starten.cmd` doppelt anklicken. Ohne geklontes Repository genügt [GpuSchlopf-starten.cmd](https://github.com/Funcry241/GpuSchlopf/releases/latest/download/GpuSchlopf-starten.cmd). Mehr ist nicht nötig.

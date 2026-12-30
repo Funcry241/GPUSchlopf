@@ -124,6 +124,29 @@ Die technische Architektur bleibt offen.
    der nächsten Generation prüft Dachs den Entwurf kritisch. Einwände,
    Gegenbelege und die daraus folgenden Entscheidungen vor Baubeginn festhalten.
 
+## Eine Integration, genau ein Patch je Hauptprogramm
+
+Vor der ersten Änderung an DepotSchlopf oder einem anderen Hauptprogramm muss
+die freigegebene [API-Dokumentation](API.md) für den vorgesehenen Stand vollständig
+vorliegen. Sie beschreibt Voraussetzungen, Versionen, alle Aufrufe mit Einheiten
+und Grenzen, Reihenfolge, Zuständigkeiten, Zeitverhalten, Fehler, Rückfall,
+Prozessende, Wiederanlauf, Aktualisierung und Rückbau. Ausführbare Beispiele und
+reproduzierbare Prüfungen gehören zum Vertrag.
+
+- **Vor dem Patch** spielt ein unabhängiger Verbraucher die Integration allein
+  anhand der Dokumentation durch. Offene Fragen, fehlende Aufrufe und Fehler
+  werden zuerst in GpuSchlopf geklärt. Architekturprüfung durch Dachs und
+  Nutzenprüfung bleiben Voraussetzungen.
+- **Genau ein Patch je Hauptprogramm** enthält die gesamte optionale Anbindung,
+  alle Aufrufstellen, die Fehlerbehandlung, Tests, Dokumentation und den Rückbauweg.
+  Kein vorgezogener Hilfspatch und keine eingeplante Serie von Nacharbeiten.
+  Wenn die Integration weitere Änderungen erfordert, vor der Übernahme anhalten
+  und den Vertrag korrigieren.
+- **Abnahme** verlangt einen vollständigen Lauf mit und ohne GpuSchlopf, Ausfall
+  während der Arbeit, sicheren Wiederanlauf und die vier Versionskombinationen.
+  Das Hauptprogramm bleibt nach Rücknahme des einen Patches eigenständig.
+  Reguläre GpuSchlopf-Updates dürfen keinen Folgepatch im Hauptprogramm verlangen.
+
 ## Leistung ab der ersten Implementierung · ab r2
 
 Korrektheit und Leistung sind gleichwertige Abnahmekriterien. Bereits der erste
