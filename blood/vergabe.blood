@@ -21,6 +21,7 @@ priv struct Zusage {
 priv const MARKE: u64 = 0x47505503
 
 pub linear struct Buch {
+    priv diagnose: [u64; 8] = NULL
     dir: str
     priv start: u64
     plan: Plan
@@ -222,8 +223,21 @@ pub fn Buch.handle(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64)
     if op >= 20 && op <= 27 { return b.tentakel(id, f, cards, stamp)? }
     // Ein TENTAKEL-Auftrag darf nie über die älteren Aufrufe verändert werden.
     // Die Endmeldung 14 kommt nur vom Wächter und gibt nur einen belegt leeren Baum frei.
-    if op >= 10 && op <= 13 && b.orders.offen(id) is .Some(_) { return nein }
-    if (op >= 10 && op <= 14) || (op == 0 && b.plaetze.contains(id)) { return b.platz(id, f, cards, stamp)? }
+    if op == 16 { return b.diagnose }
+    // Nur externe Entscheidungen zählen. TENTAKEL ruft platz direkt auf.
+    if op >= 10 && op <= 13 {
+        if b.orders.offen(id) is .Some(_) { return nein }
+        let grund = 1u64
+        let r = b.entscheiden(id, f, cards, stamp, mut grund)?
+        let i = if r[0] == 0 { op - 9 } else { 5 }
+        b.diagnose[i] = b.diagnose[i].saturating_add(1)
+        if r[0] != 0 {
+            b.diagnose[6] = op
+            b.diagnose[7] = if r[0] == 1 { grund } else { r[0] }
+        }
+        return r
+    }
+    if op == 14 || (op == 0 && b.plaetze.contains(id)) { return b.platz(id, f, cards, stamp)? }
     if op == 15 {
         for c in cards { if bus != 0 && c.bus == bus { return b.plan.bilanz(bus) } }
         return nein

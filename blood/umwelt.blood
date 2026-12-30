@@ -136,14 +136,14 @@ pub fn Baum.zu(b: Baum) needs { Sys } {
     if std.os.target() == .Windows { let _ = Sys.close_handle(b.job) }
 }
 
-pub fn Baum.neu(pid: u64, seit: u64) -> Option<Baum> needs { Sys, std.sys.Fs } {
+pub fn Baum.neu(pid: u64, seit: u64, mut grund: u64) -> Option<Baum> needs { Sys, std.sys.Fs } {
     if std.os.target() == .Windows {
         let server = Sys.open_process(0x101141, 0, pid.to_u32())
         if server == 0 { return .None }
         let job: u64 = 0
         // Der Servergriff verhindert, dass die PID währenddessen neu vergeben wird.
         if ist(prozess_griff(server), seit) { job = Sys.create_job(.None, job_name(pid, seit)) }
-        let ok = job != 0 && zuordnen(job, server, pid, seit)
+        let ok = job != 0 && zuordnen(job, server, pid, seit, mut grund)
         let _ = Sys.close_handle(server)
         if !ok {
             if job != 0 { let _ = Sys.close_handle(job) }
@@ -154,11 +154,11 @@ pub fn Baum.neu(pid: u64, seit: u64) -> Option<Baum> needs { Sys, std.sys.Fs } {
     .Some(Baum { pid, seit, job: 0 })
 }
 
-priv fn zuordnen(job: u64, server: u64, pid: u64, seit: u64) -> bool needs { Sys } {
+priv fn zuordnen(job: u64, server: u64, pid: u64, seit: u64, mut grund: u64) -> bool needs { Sys } {
     if std.os.target() != .Windows { return false }
     let .Some(drin) = enthaelt(job, server) else { return false }
     if !drin { if Sys.assign_job(job, server) == 0 { return false } }
-    if !kinder_im_job(job, pid, seit) { return false }
+    if !kinder_im_job(job, pid, seit, mut grund) { return false }
     // Der Modellserver hält nur ein Leserecht über einen Dienstneustart.
     // Windows schließt diesen Griff beim Serverende.
     let neu: u64 = 0
@@ -176,7 +176,7 @@ priv fn enthaelt(job: u64, p: u64) -> Option<bool> needs { Sys } {
 /// Vor der Zuordnung gestartete Kinder erben den Job nicht rückwirkend. Kein
 /// Rechnen erlauben, falls ein lebendes Kind außerhalb liegt. Ein Prozess, der
 /// vor dem Server entstand, trägt nur eine neu vergebene Eltern-PID.
-priv fn kinder_im_job(job: u64, pid: u64, seit: u64) -> bool needs { Sys } {
+priv fn kinder_im_job(job: u64, pid: u64, seit: u64, mut grund: u64) -> bool needs { Sys } {
     if std.os.target() != .Windows { return false }
     let h = Sys.snapshot(2, 0)
     if h == std.u64.MAX { return false }
@@ -197,7 +197,9 @@ priv fn kinder_im_job(job: u64, pid: u64, seit: u64) -> bool needs { Sys } {
                     .Beendet => false,
                     .Unklar => true,
                 }
-                let gut = !jung || (enthaelt(job, p) ?? false) || konsole(p)
+                let drin = enthaelt(job, p)
+                let gut = !jung || (drin ?? false) || konsole(p)
+                if !gut && drin is .Some(false) && prozess_griff(p) is .Laeuft { seit: _ } { grund = 6 }
                 let _ = Sys.close_handle(p)
                 if !gut { return false }
             }

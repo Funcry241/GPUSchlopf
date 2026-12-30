@@ -171,7 +171,7 @@ fn Kern.faden(mut k: Kern, move t: std.sys.Thread<()>) {
 
 pub fn erlaubt(version: u64, op: u64) -> bool {
     match version {
-        3 => (op >= 1 && op <= 9) || op == 15,
+        3 => (op >= 1 && op <= 9) || op == 15 || op == 16,
         4 => op >= 10 && op <= 13,
         5 => op >= 20 && op <= 27,
         _ => false,

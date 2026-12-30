@@ -124,6 +124,20 @@ pub fn bilanz(dir: str) -> str needs { std.sys.Fs, std.sys.Clock, Netz, Sys } fa
         pci.push_hex(bus, 8, .Lower)
         out.push("PCI ${pci.to_str() ?? "–"} · Last $mittel (${r[4]} Werte) · ${r[2]} Zusagen · ${r[3]} Modellwechsel · Zusatzzeit zugesagt ${zeit(r[6].saturating_mul(1000))}\n")
     }
+    let d = fragen(h, [16, 0, 0, 0, 0, 0, 0, 0])?
+    if d[0] == 0 {
+        out.push("Modellprozesse · Plätze ${d[1]} · Anmeldungen ${d[2]} · Zusagen ${d[3]} · Abschlüsse ${d[4]} · Ablehnungen ${d[5]}\n")
+        if d[5] != 0 {
+            let grund = match d[7] {
+                2 => "belegt", 3 => "Zeitbudget", 4 => "Vorrang oder Karte nicht verfügbar",
+                5 => "Prozess beendet oder nicht lesbar", 6 => "Kindprozess außerhalb des Windows-Jobs",
+                7 => "Überwachung fehlgeschlagen", 8 => "Zuordnungskonflikt",
+                9 => "kein aktiver Prozess oder Fenster offen",
+                _ => "ungültige Anfrage oder fehlender Platz",
+            }
+            out.push("Letzte Ablehnung · Aufruf ${d[6]} · $grund\n")
+        }
+    }
     auflegen(h)
     out
 }

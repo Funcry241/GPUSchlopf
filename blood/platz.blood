@@ -171,6 +171,11 @@ fn Buch.beendet(mut b: Buch, id: u64, stamp: u64) needs { std.sys.Fs, Sys } fail
 }
 
 fn Buch.platz(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64) -> [u64; 8] needs { std.sys.Fs, std.sys.Clock, Sys } fails { Halt } {
+    let grund = 1u64
+    b.entscheiden(id, f, cards, stamp, mut grund)?
+}
+
+fn Buch.entscheiden(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64, mut grund: u64) -> [u64; 8] needs { std.sys.Fs, std.sys.Clock, Sys } fails { Halt } {
     let op = f[0]
     if op == 10 { return b.platz_suchen(id, f, cards, stamp) }
     if op == 14 {
@@ -193,10 +198,14 @@ fn Buch.platz(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64) -> [
     }
     if op == 11 {
         let pid = f[1]
-        if pid > 0xFFFF_FFFF || p.modell != 0 || (p.pid != 0 && !b.leer(id)) { return code(1) }
+        if pid == 0 || pid > 0xFFFF_FFFF { return code(1) }
+        grund = 8
+        if p.modell != 0 || (p.pid != 0 && !b.leer(id)) { return code(1) }
         for x in b.plaetze.values_view() { if x.pid == pid { return code(1) } }
+        grund = 5
         let .Laeuft { seit } = prozess(pid) else { return code(1) }
-        let .Some(t) = Baum.neu(pid, seit) else { return code(1) }
+        grund = 7
+        let .Some(t) = Baum.neu(pid, seit, mut grund) else { return code(1) }
         b.baum_weg(id)
         b.baeume.insert(id, t)
         p.pid = pid
@@ -210,7 +219,7 @@ fn Buch.platz(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64) -> [
         let wunsch = f[2]
         let mindest = f[3]
         if modell == 0 || mindest == 0 || mindest > std.num.min(wunsch, LIMIT) { return code(1) }
-        if p.modell != 0 || !p.lebt() { return code(1) }
+        if p.modell != 0 || !p.lebt() { grund = 9; return code(1) }
         // Ein nur bereitgehaltenes Modell rechnet nicht und sperrt niemanden.
         if b.rechnet(modell) { return code(2) }
         for z in b.items.values_view() { if z.model == modell && z.lage != .Warm { return code(2) } }
