@@ -42,17 +42,19 @@ impl verify.Model<Paar, Ereignis> for Konkurrenz {
         let neu: Platz = match a.art {
             .Fenster23 if p is .Bereit | .Wartet => {
                 if (fenster_offen(q) && m.zu_frueh_frei != .Some(q))
-                    || (m.klemmt_nach_26 && q is .Zu26) { .Wartet }
+                    || (m.klemmt_nach_26 && p is .Wartet && q is .Zu26) { .Wartet }
                 else if p is .Wartet { .Nachgeholt } else { .Laeuft }
             },
             .Ablauf if p is .Laeuft | .Nachgeholt => .Abgelaufen,
             .Trennung if p is .Laeuft | .Nachgeholt | .Abgelaufen => .Getrennt,
             .Ende25 if p is .Laeuft | .Nachgeholt | .Abgelaufen => .Zu25,
+            // Vor der ersten Zusage ist 26 ausschließlich ein Abbruch.
+            .Abschluss26 { ursprung } if ursprung && p is .Bereit | .Wartet => .Zu26,
             .Abschluss26 { ursprung } if ursprung && p is .Laeuft | .Nachgeholt | .Abgelaufen => .Zu26,
             // Nach Leitungsverlust belegt 26 nur den Ausgang. Das Fenster
             // der alten Leitung bleibt bis zum nachgewiesenen Prozessende zugeordnet.
             .Abschluss26 { ursprung } if ursprung && p is .Getrennt => .Nachgemeldet26,
-            .Prozessende if fenster_offen(p) || p is .Zu26 => .BaumLeer,
+            .Prozessende if fenster_offen(p) || p is .Bereit | .Wartet | .Zu26 => .BaumLeer,
             _ => return .None,
         }
         if neu == p { return .None }
@@ -82,13 +84,23 @@ test "Konkurrenz um dasselbe Modell und erneute 23 nach Ablehnung" {
     let graph = verify.spec<Konkurrenz, Paar, Ereignis>(Konkurrenz {}).explore(.{ name: "Konkurrenz" })
     assert graph.is_exhausted()
     assert graph.states_len() == 68
-    assert graph.generated_edges() == 192
+    assert graph.generated_edges() == 252
     let uebernahmen: u64 = 0
     for i in 0..graph.states_len() {
         if graph.get_cloned(i) is .Some(s) {
             if s.links is .Nachgeholt && s.rechts is .Zu25 | .Zu26 | .BaumLeer { uebernahmen += 1 }
             if s.rechts is .Nachgeholt && s.links is .Zu25 | .Zu26 | .BaumLeer { uebernahmen += 1 }
             for links in [true, false] {
+                let p = if links { s.links } else { s.rechts }
+                if p is .Bereit | .Wartet {
+                    // Der andere Client behält seinen Zustand samt Fenster.
+                    let ab = Ereignis { links, art: .Abschluss26 { ursprung: true } }
+                    let aus = Ereignis { links, art: .Prozessende }
+                    let zu = if links { Paar { links: .Zu26, ..s } } else { Paar { rechts: .Zu26, ..s } }
+                    let leer = if links { Paar { links: .BaumLeer, ..s } } else { Paar { rechts: .BaumLeer, ..s } }
+                    assert verify.Model.step(Konkurrenz {}, s, ab) == .Some(zu)
+                    assert verify.Model.step(Konkurrenz {}, s, aus) == .Some(leer)
+                }
                 let fremd = Ereignis { links, art: .Abschluss26 { ursprung: false } }
                 assert verify.Model.step(Konkurrenz {}, s, fremd) is .None
             }
