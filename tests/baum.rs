@@ -76,10 +76,10 @@ fn kind_haelt_platz_und_vorhandenes_kind_verhindert_zusage() {
         if !vorher {
             thread::sleep(Duration::from_millis(300));
             assert_eq!(Platz::anfragen(&d, &[20480]).err(), Some(Absage::Belegt));
-            assert_eq!(c.snapshot().unwrap()[7], 20480);
+            assert_eq!(lage(&c)[7], 20480);
         }
         fs::write(d.join("ende"), []).unwrap();
-        warten(|| c.snapshot().unwrap()[7] == 0);
+        warten(|| lage(&c)[7] == 0);
         if !vorher {
             for name in ["start", "lebt", "ende"] {
                 fs::remove_file(d.join(name)).unwrap();

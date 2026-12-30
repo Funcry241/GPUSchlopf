@@ -91,7 +91,7 @@ pub fn main() -> u8 needs { std.sys.Threads } {
     provide { std.sys.Host, gpuschlopf.Sys, gpuschlopf.Netz } {
         let dir = std.sys.Env.arg(1) ?? ""
         if (std.sys.Env.arg(0) ?? "") == "dienst" {
-            let e = provide { Gestellt } { gpuschlopf.dienst(dir) }
+            let e = provide { Gestellt } { gpuschlopf.dienst(dir, false) }
             std.sys.Stdio.eprintln(e.text)
             return e.code
         }

@@ -1,8 +1,9 @@
 @echo off
 setlocal
-cd /d "%~dp0" || goto fehler
-if not exist ".\target\release\gpuschlopf.exe" goto fehler
-".\target\release\gpuschlopf.exe" --bilanz
+set "GPU=%LOCALAPPDATA%\Programs\GpuSchlopf\gpuschlopf.exe"
+if not exist "%GPU%" set "GPU=%~dp0target\release\gpuschlopf.exe"
+if not exist "%GPU%" goto fehler
+"%GPU%" --bilanz
 set "status=%errorlevel%"
 pause
 exit /b %status%

@@ -4,7 +4,8 @@ cd /d "%~dp0"
 where blood >nul 2>&1 || goto fehlt
 if not exist target\release mkdir target\release
 pushd blood
-call blood build gpuschlopf.main -o ..\target\release\gpuschlopf.exe
+set "BLOOD_CPU=native"
+call blood build gpuschlopf.main --release --opt 3 --lto full -o ..\target\release\gpuschlopf.exe
 set "status=%errorlevel%"
 popd
 if not "%status%"=="0" exit /b %status%

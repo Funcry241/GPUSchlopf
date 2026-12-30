@@ -12,6 +12,9 @@
 #define DATA (WM_APP+2)
 #define EXITED (WM_APP+3)
 #define AGAIN (WM_APP+4)
+#ifndef FASSUNG
+#define FASSUNG L"lokaler Bau"
+#endif
 #define COUNT(x) (sizeof(x)/sizeof(*(x)))
 static HWND wnd;
 static UINT taskbar;
@@ -20,8 +23,8 @@ static HICON lamp[5];
 static HANDLE child,ctrl;
 static wchar_t incoming[4096];
 static SRWLOCK inlock=SRWLOCK_INIT;
-static wchar_t exe[32768],text[2048],tip[128];
-static const wchar_t *title=L"GPUSchlopf  ·  TENTAKEL 1.1";
+static wchar_t exe[32768],folder[32768],text[2048],tip[128];
+static const wchar_t *title=L"GpuSchlopf  ·  TENTAKEL 1.1";
 static const wchar_t *labels[]={L"Deaktiviert",L"Bereit",L"Rechenauftrag läuft",L"Eingeschränkt",L"Störung"};
 static const wchar_t run[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static const wchar_t pref[]=L"Software\\GPUSchlopf\\Tray";
@@ -73,7 +76,7 @@ static void redraw(void){
 }
 static void note(int s,const wchar_t *msg){
  state=s;StringCchCopyW(text,COUNT(text),msg);
- StringCchPrintfW(tip,COUNT(tip),L"GPUSchlopf · %ls\n%.88ls",labels[s],msg);
+ StringCchPrintfW(tip,COUNT(tip),L"GpuSchlopf · %ls\n%.88ls",labels[s],msg);
  redraw();
 }
 static void render(wchar_t *msg){
@@ -94,14 +97,14 @@ static void render(wchar_t *msg){
  int welcome=first&&!flag(L"Konfiguriert");
  if(first){if(flag(L"Pause"))save(L"Pause",0);setup();}
  wchar_t fresh[128];
- StringCchPrintfW(fresh,COUNT(fresh),L"GPUSchlopf · %ls\n%02u:%02u:%02u · %ls%ls",labels[state],t.wHour,t.wMinute,t.wSecond,gpu,next?L" +":L"");
+ StringCchPrintfW(fresh,COUNT(fresh),L"GpuSchlopf · %ls\n%02u:%02u:%02u · %ls%ls",labels[state],t.wHour,t.wMinute,t.wSecond,gpu,next?L" +":L"");
  if(next)*next=L'|';
  for(wchar_t *p=gpu;*p;p++)if(*p==L'|')*p=L'\n';
  StringCchPrintfW(text,COUNT(text),L"%ls\n\nLetzte Messung am %02u.%02u. um %02u:%02u:%02u Uhr\nTemperatur · VRAM belegt / gesamt · PCI\n%ls\n\nDienstweite Anzeige · keine Startfreigabe",labels[state],t.wDay,t.wMonth,t.wHour,t.wMinute,t.wSecond,gpu);
  if(wcscmp(fresh,tip)){StringCchCopyW(tip,COUNT(tip),fresh);redraw();}
  if(welcome&&visible&&startup()){
    NOTIFYICONDATAW notice=ni;notice.uFlags=NIF_INFO;notice.dwInfoFlags=NIIF_INFO|NIIF_NOSOUND;
-   StringCchCopyW(notice.szInfoTitle,COUNT(notice.szInfoTitle),L"GPUSchlopf · Autostart aktiviert");
+   StringCchCopyW(notice.szInfoTitle,COUNT(notice.szInfoTitle),L"GpuSchlopf · Autostart aktiviert");
    StringCchCopyW(notice.szInfo,COUNT(notice.szInfo),L"Rechtsklick auf die Krake für Status und Einstellungen. Das Symbol findest Du ggf. unter dem Pfeil neben der Uhr.");
    Shell_NotifyIconW(NIM_MODIFY,&notice);
  }
@@ -129,9 +132,10 @@ static void start(void){
  if(child)return;
  SECURITY_ATTRIBUTES sa={sizeof(sa),NULL,TRUE};
  HANDLE input=NULL,output=NULL,listen=NULL,send=NULL,err=NULL,worker=NULL;
- STARTUPINFOW si={0};PROCESS_INFORMATION pi={0};wchar_t cmd[32768];
+ STARTUPINFOW si={0};PROCESS_INFORMATION pi={0};wchar_t cmd[32768],host[32768];
  known=0;note(3,L"Dienst startet …");
- if(FAILED(StringCchPrintfW(cmd,COUNT(cmd),L"\"%ls\" --host",exe)))goto fail;
+ if(FAILED(StringCchPrintfW(host,COUNT(host),L"%lsgpuschlopf.exe",folder))||
+    FAILED(StringCchPrintfW(cmd,COUNT(cmd),L"\"%ls\" --host",host)))goto fail;
  if(!CreatePipe(&input,&send,&sa,0)||!CreatePipe(&listen,&output,&sa,0)||
     !SetHandleInformation(send,HANDLE_FLAG_INHERIT,0)||!SetHandleInformation(listen,HANDLE_FLAG_INHERIT,0))goto fail;
  err=CreateFileW(L"NUL",GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,NULL);
@@ -140,13 +144,13 @@ static void start(void){
  si.wShowWindow=SW_HIDE;si.hStdInput=input;si.hStdOutput=output;si.hStdError=err;
  worker=CreateThread(NULL,0,reader,listen,CREATE_SUSPENDED,NULL);
  if(!worker)goto fail;
- if(!CreateProcessW(exe,cmd,NULL,NULL,TRUE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi))goto fail;
+ if(!CreateProcessW(host,cmd,NULL,NULL,TRUE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi))goto fail;
  child=pi.hProcess;ctrl=send;release(pi.hThread);release(input);release(output);release(err);
  ResumeThread(worker);release(worker);return;
 fail:
  if(worker){release(output);output=NULL;ResumeThread(worker);WaitForSingleObject(worker,INFINITE);release(worker);listen=NULL;}
  release(input);release(send);release(output);release(listen);release(err);
- note(4,L"Dienststart fehlgeschlagen. EXE und Zugriffsrechte prüfen.");
+ note(4,L"Dienststart fehlgeschlagen. gpuschlopf.exe und Zugriffsrechte prüfen.");
 }
 static void request(int action){
  if(closing||checking)return;
@@ -165,7 +169,7 @@ static void request(int action){
 static void menu(void){
  HMENU m=CreatePopupMenu(),settings=CreatePopupMenu();POINT p;GetCursorPos(&p);
  UINT lock=(checking||closing)?MF_GRAYED:0;
- AppendMenuW(m,MF_GRAYED,0,L"GPUSchlopf  ·  r21");
+ AppendMenuW(m,MF_GRAYED,0,L"GpuSchlopf  ·  " FASSUNG);
  AppendMenuW(m,MF_SEPARATOR,0,NULL);
  AppendMenuW(m,0,1,L"Status anzeigen");
  AppendMenuW(m,lock|((!child||!known)?MF_GRAYED:0),2,checking?L"Prüfung läuft …":L"Jetzt prüfen");
@@ -226,7 +230,18 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
  }
  return DefWindowProcW(h,msg,wp,lp);
 }
-int tray_main(void){
+// Einmal beim Start nach einer neuen Fassung sehen. Das Skript startet danach
+// diese Datei mit --gestartet, auch ohne Netz.
+static int update(void){
+ wchar_t script[32768],cmd[32768];STARTUPINFOW si={0};PROCESS_INFORMATION pi={0};
+ if(FAILED(StringCchPrintfW(script,COUNT(script),L"%lseinrichten.ps1",folder))||
+    GetFileAttributesW(script)==INVALID_FILE_ATTRIBUTES||
+    FAILED(StringCchPrintfW(cmd,COUNT(cmd),L"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%ls\" -Anmeldung",script)))return 0;
+ si.cb=sizeof(si);
+ if(!CreateProcessW(NULL,cmd,NULL,NULL,FALSE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi))return 0;
+ release(pi.hThread);release(pi.hProcess);return 1;
+}
+static int tray_main(const wchar_t *arg){
  HINSTANCE inst=GetModuleHandleW(NULL);
  const wchar_t *cls=L"GPUSchlopf.Tray.r21.1";
  HANDLE guard=CreateMutexW(NULL,FALSE,L"Local\\GPUSchlopf.Tray.r21.1");
@@ -236,6 +251,8 @@ int tray_main(void){
   release(guard);return 0;
  }
  DWORD len=GetModuleFileNameW(NULL,exe,COUNT(exe));if(!len||len>=COUNT(exe))return 1;
+ StringCchCopyW(folder,COUNT(folder),exe);wcsrchr(folder,L'\\')[1]=0;
+ if(!wcsstr(arg,L"--gestartet")&&update()){release(guard);return 0;}
  SetProcessDPIAware();
  for(int i=0;i<5;i++){
   lamp[i]=(HICON)LoadImageW(inst,MAKEINTRESOURCEW(100+i),IMAGE_ICON,GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED);
@@ -252,3 +269,4 @@ int tray_main(void){
  while(GetMessageW(&msg,NULL,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
  release(guard);return 0;
 }
+int WINAPI wWinMain(HINSTANCE a,HINSTANCE b,PWSTR arg,int show){(void)a;(void)b;(void)show;return tray_main(arg);}

@@ -1,13 +1,13 @@
 GpuSchlopf r24 · Blood 0.0.26 · TENTAKEL 1.1
 
-Vor dem Wechsel README.md lesen. Nur bei beendetem Dienst sichern.
-Der r21-Tray kann das neue Zeitbuch mit T-Einträgen nicht lesen.
+Dienst starten.cmd doppelt anklicken, der Rest läuft von selbst.
+Ein alter r21-Tray kann das neue Zeitbuch mit T-Einträgen nicht lesen.
 
 Für diese Fassung gilt TENTAKEL.md. Der folgende Einzeltest ist ausschließlich historisch.
 
 GpuSchlopf r16 – Einzeltest unter Windows x64
 
-Nur Quellcode. Git, Blood 0.0.26 (blood\README.md), Rust Stable für
+Nur Quellcode. Git, Rust Stable für
 DepotSchlopf und die C++-Buildtools mit
 Windows SDK müssen installiert sein. Der Bau erfolgt lokal.
 Falls GpuSchlopf r16 (03d65d3) läuft, das Fenster offen lassen.

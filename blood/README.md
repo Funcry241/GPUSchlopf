@@ -4,8 +4,9 @@ Vergabe, Zeitbudget, Reihenfolge, TENTAKEL, Prozessüberwachung, Steuerleitung, 
 
 | Datei | Inhalt |
 |---|---|
-| `main` | Programmstart, `--dienst`, `--status-v1`, `--bilanz`, Anzeige |
+| `main` | Programmstart, `--dienst`, `--status-v1`, `--bilanz`, `--abloesen`, Anzeige |
 | `dienst` | Verbindungen, Sensorauftrag, Betrieb |
+| `wirt`, `tray` | Hintergrundprozess für das Symbol neben der Uhr (`--host`) und Ablösen eines alten Dienstes |
 | `leitung` | Pipe und Lagebild |
 | `vergabe`, `platz`, `auftrag` | Protokoll 3, 4 und TENTAKEL mit ihren Büchern |
 | `budget`, `plan` | Rechenzeit und Reihenfolge |
@@ -15,7 +16,7 @@ Vergabe, Zeitbudget, Reihenfolge, TENTAKEL, Prozessüberwachung, Steuerleitung, 
 
 ## Schnittstelle für den Tray
 
-Die Windows-Oberfläche und die Startarten `--host` und `--host-update` folgen getrennt. Der Dienst stellt die folgenden Funktionen für die Anbindung bereit.
+`--host` in `wirt.blood` verbindet die Oberfläche aus [Tray](../Tray/README.md) mit diesen Funktionen aus `tray.blood`. Einen Prüfstart nutzt sie nicht, neue Fassungen prüft die Einrichtung.
 
 - `--revision` liefert den Prozesscode 24. `--status` prüft über die reine Statusleitung, ob der Dienst bereit oder eingeschränkt ist. `--abgleichen` fordert einmalig den regulären Abgleich beim laufenden Dienst an. Rückgabecode 0 bestätigt die jeweilige Prüfung. Kein Aufruf ersetzt die gezielte Freigabe eines Auftrags.
 - `Buch.tray_zeile(cards, alter_ms)` liefert die S-Zeile ohne Umbruch, einschließlich der verbrauchten Zeit je aktivem Modell. Bei einer R-Anfrage die Messung über die Statusleitung erneuern. Der Host übernimmt Ausgabe und Fehleranzeige außerhalb der Kernsperre.
@@ -23,6 +24,8 @@ Die Windows-Oberfläche und die Startarten `--host` und `--host-update` folgen g
 - Q und der Verlust der Oberfläche müssen unter der Kernsperre `k.tray_stopp()` verwenden. Offene Antworten, Wartende, Aufträge und Plätze verhindern den Stopp. Nach einem erfolgreichen Stopp darf auch eine bestehende Leitung keine neue Zusage mehr erhalten.
 
 ## Bauen unter Windows x64
+
+Nur für Änderungen am Programm. Zum Benutzen genügt `Dienst starten.cmd`, siehe [README](../README.md#einrichten-und-starten).
 
 1. Visual Studio Build Tools mit C++ und Windows SDK sowie LLVM ab Version 16 installieren. `clang` und `lld-link` müssen im Suchpfad stehen.
 2. In PowerShell Blood in genau dieser Version einrichten:
@@ -32,7 +35,7 @@ curl.exe -fsSL -o install.ps1 https://raw.githubusercontent.com/anomalyco/blood/
 .\install.ps1 -Version 0.0.26 -ExpectedSha256 99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb
 ~~~
 
-3. `%LOCALAPPDATA%\Programs\Blood\bin` in den Suchpfad aufnehmen und `Dienst starten.cmd` öffnen.
+3. `%LOCALAPPDATA%\Programs\Blood\bin` in den Suchpfad aufnehmen und `tools.cmd` ausführen. Das Programm liegt danach unter `target\release`.
 
 Rust ist für den Dienst nicht nötig, nur für die Tests und für Projekte, die die Bibliothek in `src/` einbinden.
 

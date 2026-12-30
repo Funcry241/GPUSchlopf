@@ -32,7 +32,13 @@ pub linear struct Kern {
     epoch: u64
     zahl: u64 = 0
     faeden: Vec<std.sys.Thread<()>>
+    /// Aktiv im Hintergrundprozess des Symbols neben der Uhr, siehe wirt.blood.
     tray: TraySchutz = TraySchutz {}
+    meldung: std.sync.Sink<u8>
+    /// Letzte Messwerte für die Anzeige, auch aus reinen Statusabfragen.
+    schau: Vec<Card>
+    schau_ns: u64
+    verwaist: bool = false
 }
 
 fn Kern.anstossen(k: Kern) fails { Halt } {
@@ -50,6 +56,7 @@ pub fn Kern.dispatch(mut k: Kern, id: u64, f: [u64; 8]) -> [u64; 8] needs { std.
     // Warmhalten und Fortsetzen ändern keines der veröffentlichten Felder.
     let zeigen = match op { 0 | 1 | 3 | 14 => true, 2 | 5 | 10 | 21 | 26 => r[0] == 0, _ => false }
     if zeigen { k.zeigen()? }
+    k.melden()
     r
 }
 
@@ -81,12 +88,24 @@ pub fn Kern.request(mut k: Kern, id: u64, f: [u64; 8], antwort: std.sync.Sink<[u
     .None
 }
 
-pub fn Kern.measured(mut k: Kern, stamp: u64, beginn: u64, mut cards: Vec<Card>) needs { std.sys.Fs, std.sys.Clock, Sys, Netz } fails { Halt } {
+pub fn Kern.measured(mut k: Kern, stamp: u64, beginn: u64, fertig: u64, mut cards: Vec<Card>) needs { std.sys.Fs, std.sys.Clock, Sys, Netz } fails { Halt } {
     if cards.len() > 10 { fail Halt { text: "Ungültige Dienstmessung" } }
     // Auch vorgezogene und reine Statusmessungen können laufende Arbeit sperren.
     // Eine spätere gute Messung darf diesen Befund nicht aufheben.
-    if veraltet(beginn, std.sys.Clock.now()) { cards = [] }
+    if veraltet(beginn, fertig) {
+        cards = []
+    } else if veraltet(beginn, std.sys.Clock.now()) {
+        // Der Treiber war schnell, die Messung hat nur auf die Kernsperre gewartet,
+        // etwa während ein Buch gesichert wurde. Nur ihr eigener Befund zählt noch.
+        k.buch.waermeschutz(cards)
+        if k.voraus || k.offen.len_linear() > 0 { k.anstossen()? }
+        return
+    }
     k.buch.waermeschutz(cards)
+    if k.tray.aktiv {
+        k.schau = cards.clone()
+        k.schau_ns = std.sys.Clock.now()
+    }
     // Eine inzwischen angeforderte frische Messung hat ihren eigenen Auftrag.
     // Ein vor dem Abmelden begonnenes Ergebnis ist ungültig.
     if k.voraus {
@@ -112,7 +131,11 @@ pub fn Kern.measured(mut k: Kern, stamp: u64, beginn: u64, mut cards: Vec<Card>)
     }
     alle.drain_with() { move w =>
         let Wartet { id, f, antwort } = move w
-        if fehler is .None {
+        if fehler is .None && f[0] >= 20 && f[0] <= 24 && !veraltet(beginn, fertig) && veraltet(beginn, std.sys.Clock.now()) {
+            // Das Sichern der Bücher hat die Altersgrenze überschritten. Diese
+            // Anfrage bekommt eine neue Messung. Die erste kommt immer voran.
+            k.offen.push_linear(Wartet { id, f, antwort: antwort.share() })
+        } else if fehler is .None {
             // Auch zwischen zwei Anfragen kann z. B. das Sichern der Bücher
             // die Altersgrenze überschreiten. Vor jeder Freigabe erneut prüfen.
             let r = try {
@@ -134,6 +157,8 @@ pub fn Kern.measured(mut k: Kern, stamp: u64, beginn: u64, mut cards: Vec<Card>)
         std.sync.Sink.release(move antwort)
     }
     if fehler is .Some(e) { fail e.clone() }
+    if k.offen.len_linear() > 0 { k.anstossen()? }
+    k.melden()
 }
 
 fn Kern.faden(mut k: Kern, move t: std.sys.Thread<()>) {
@@ -155,8 +180,9 @@ pub fn erlaubt(version: u64, op: u64) -> bool {
 
 /// Ein Fehler im Buch hält den ganzen Dienst an. Der Neustart liest das
 /// Journal, offene Zusagen bleiben dabei gesperrt.
-priv fn anhalten(e: Halt) needs { std.sys.Stdio, std.sys.Process } {
+pub fn anhalten(e: Halt) needs { std.sys.Stdio, std.sys.Process } {
     std.sys.Stdio.eprintln(e.text)
+    let _ = try std.sys.Stdio.write_out("E${e.text}\n")
     std.sys.Process.exit(1)
 }
 
@@ -184,11 +210,12 @@ priv fn anruf(h: u64, kern: std.sync.Shared<std.sync.Mutex<Kern>>) needs { std.s
 }
 
 /// Der Dienst endet nur mit dem Prozess, der letzte Verweis fällt nie vorher.
-priv fn kern_ende(move k: Kern) needs { std.sys.Fs, Sys } {
-    let Kern { buch, bild, offen, sensor, faeden, .. } = move k
+pub fn kern_ende(move k: Kern) needs { std.sys.Fs, Sys } {
+    let Kern { buch, bild, offen, sensor, meldung, faeden, .. } = move k
     Buch.zu(move buch)
     Lagebild.zu(move bild)
     std.sync.Sink.release(move sensor)
+    std.sync.Sink.release(move meldung)
     offen.drain_with() { move w =>
         let Wartet { antwort, .. } = move w
         std.sync.Sink.release(move antwort)
@@ -244,7 +271,7 @@ priv fn aufrufe(h: u64, kern: std.sync.Shared<std.sync.Mutex<Kern>>, id: u64, v:
             }
         }
         if !offen { return angenommen }
-        defer { if tray { kern.with_mutex { mut k => k.tray.antworten = k.tray.antworten - 1 } } }
+        defer { if tray { kern.with_mutex { mut k => k.beantwortet() } } }
         let r = if sofort is .Some(x) { x } else {
             kanal.recv() catch { std.sync.ChannelClosed { .. } => return angenommen }
         }
@@ -297,7 +324,7 @@ priv fn tuer(move t: Tuer) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std
 @derive(Show)
 pub struct Ende { code: u8, text: str }
 
-pub fn dienst(dir: str) -> Ende needs { Sensor, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Threads, Sys, Netz } {
+pub fn dienst(dir: str, wirt: bool) -> Ende needs { Sensor, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Threads, Sys, Netz } {
     std.sys.Fs.make_dir_all(dir) catch { e => return Ende { code: 4, text: "$e" } }
     let sperre = std.sys.Fs.open("$dir/dienst", .ReadWriteCreate) catch { e => return Ende { code: 4, text: "$e" } }
     defer std.sys.Fs.close_quiet(move sperre)
@@ -308,14 +335,14 @@ pub fn dienst(dir: str) -> Ende needs { Sensor, std.sys.Fs, std.sys.Clock, std.s
             Ende { code: 4, text: "Instanzsperre nicht verfügbar" }
         }
     }
-    let r = try betrieb(dir)
+    let r = try betrieb(dir, wirt)
     match r {
         .Ok(e) => e.clone(),
         .Err(e) => Ende { code: 4, text: e.text.clone() },
     }
 }
 
-priv fn betrieb(dir: str) -> Ende needs { Sensor, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Threads, Sys, Netz } fails { Halt } {
+priv fn betrieb(dir: str, wirt: bool) -> Ende needs { Sensor, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Threads, Sys, Netz } fails { Halt } {
     let epoch = std.sys.Clock.wall().ns.to_u64()
     let name = "gpuschlopf-$epoch"
     let h = horchen(name)
@@ -340,10 +367,13 @@ priv fn betrieb(dir: str) -> Ende needs { Sensor, std.sys.Fs, std.sys.Clock, std
     let besitzer = buch.besitzer()
     d_neu("$dir/adresse", name)?
     let auftrag: std.sync.Channel<u8> = std.sync.Channel.new(1)
+    let meldungen: std.sync.Channel<u8> = std.sync.Channel.new(1)
     let kern = std.sync.Shared.new_mutex(Kern {
-        buch: move buch, bild: move bild, cards: move cards, stamp, offen: Vec.new_linear()
-        sensor: auftrag.sink(), epoch, faeden: Vec.new_linear()
+        buch: move buch, bild: move bild, schau: cards.clone(), schau_ns: std.sys.Clock.now()
+        cards: move cards, stamp, offen: Vec.new_linear(), sensor: auftrag.sink(), epoch
+        faeden: Vec.new_linear(), tray: TraySchutz { aktiv: wirt }, meldung: meldungen.sink()
     })
+    if wirt { wirt_starten(dir, kern, move meldungen) } else { std.sync.Channel.release(move meldungen) }
     for id in besitzer { beobachten(kern, id) }
     let breiter = breit("\\\\.\\pipe\\$name")
     for i in 0u64..2 {
@@ -367,7 +397,8 @@ priv fn betrieb(dir: str) -> Ende needs { Sensor, std.sys.Fs, std.sys.Clock, std
             let stamp = jetzt()
             let beginn = std.sys.Clock.now()
             let cards = Sensor.messen()
-            kern.with_mutex { mut k => k.measured(stamp, beginn, mut cards)? }
+            let fertig = std.sys.Clock.now()
+            kern.with_mutex { mut k => k.measured(stamp, beginn, fertig, mut cards)? }
         }
     }
     if r is .Err(e) { anhalten(e.clone()) }

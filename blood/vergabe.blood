@@ -221,7 +221,8 @@ pub fn Buch.handle(mut b: Buch, id: u64, f: [u64; 8], cards: [Card], stamp: u64)
     if op == 0 { b.auftrag_getrennt(id)? }
     if op >= 20 && op <= 27 { return b.tentakel(id, f, cards, stamp)? }
     // Ein TENTAKEL-Auftrag darf nie über die älteren Aufrufe verändert werden.
-    if op >= 10 && op <= 14 && b.orders.offen(id) is .Some(_) { return nein }
+    // Die Endmeldung 14 kommt nur vom Wächter und gibt nur einen belegt leeren Baum frei.
+    if op >= 10 && op <= 13 && b.orders.offen(id) is .Some(_) { return nein }
     if (op >= 10 && op <= 14) || (op == 0 && b.plaetze.contains(id)) { return b.platz(id, f, cards, stamp)? }
     if op == 15 {
         for c in cards { if bus != 0 && c.bus == bus { return b.plan.bilanz(bus) } }

@@ -1,7 +1,7 @@
 //! Steuert den Dienst und sein Buch in Blood über das Prüfprogramm `probe`.
 //! Vorher `blood build gpuschlopf.probe.main`, siehe blood/README.md.
 #![allow(dead_code)]
-use gpuschlopf::{Card, Frame};
+use gpuschlopf::{Card, Client, Frame};
 use std::{
     fs::{self, File},
     io::{self, BufReader, BufWriter, Read, Write},
@@ -241,5 +241,16 @@ pub fn ende(mut k: Child) {
     k.wait().unwrap();
     if cfg!(windows) {
         thread::sleep(Duration::from_millis(300));
+    }
+}
+/// Lagebild lesen. `None` heißt nur, dass der Dienst gerade schreibt.
+pub fn lage(c: &Client) -> [u64; 63] {
+    let frist = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(r) = c.snapshot() {
+            return r;
+        }
+        assert!(Instant::now() < frist, "kein Lagebild");
+        thread::yield_now();
     }
 }
