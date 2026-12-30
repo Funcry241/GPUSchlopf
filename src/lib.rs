@@ -169,6 +169,11 @@ impl Client {
         }
         Ok(r)
     }
+    /// Zähler für Protokoll 4 seit Start, bei alten Diensten nicht verfügbar.
+    pub fn modelldiagnose(&mut self) -> io::Result<Option<Frame>> {
+        let r = self.call([16, 0, 0, 0, 0, 0, 0, 0])?;
+        Ok((r[0] == 0).then_some(r))
+    }
     pub fn refresh(&mut self) -> io::Result<Frame> {
         self.call([1, 0, 0, 0, 0, 0, 0, 0])
     }
