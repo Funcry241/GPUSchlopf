@@ -22,8 +22,6 @@ r24 liest alte Buchungen und die neuen T-Einträge aus r22 bis r24. Nach einer T
 
 Der [Prüfstand für TENTAKEL](tests/blood/README.md) untersucht verspätete Antworten, Neustarts, Prozessende und die Übergabe eines Rechenfensters an einen zweiten Client. Die beiden Modelle lassen sich getrennt vom Dienst ausführen. Die Tests verwenden simulierte Karten. Vor dem Einsatz sind echte GPU-Arbeit, Ollama und Dauerbetrieb auf dem Zielrechner zu prüfen.
 
-Der historische Papierlauf für PR 799 ist keine aktuelle Einbauanweisung. Kein Start von DepotSchlopf für die Schnittstellenprüfung erforderlich.
-
 ## Kartenbilanz ab r14
 
 Bei laufendem Dienst `Bilanz anzeigen.cmd` öffnen.
@@ -104,8 +102,7 @@ Anfragen seriell und zieht offene Zusagen vom freien Speicher ab. Das ist
 konservativ, falls der Treiber eine Zuteilung schon erfasst hat. Die Buchung
 allokiert keinen VRAM. Fremde Prozesse sind nicht gebunden. Die Vormerkungen
 gelten nur innerhalb einer Instanz und enden bei Freigabe oder Prozessende.
-Eine projektübergreifende Verbindung mit mehreren unabhängigen Clients und
-die eigentliche Auftragsausführung sind noch offen.
+Für mehrere Projekte zugleich ist der Dienst zuständig.
 
 [Projektkodex](KODEX.md)
 
@@ -113,6 +110,6 @@ Für den simulierten Windows-Test liest eine Testkopie der Quellen den Ordner
 der NVML-Ersatzbibliothek aus einer eigenen Umgebungsvariable. Der reguläre
 Bau bleibt unverändert.
 
-## DepotSchlopf und Ollama ab r12
+## Protokoll 4 für getrennte Modellprozesse
 
-Der [Vertrag für Protokoll 4](DIENST.md) beschreibt die vier Aufrufe für einen getrennten Modellprozess. Bereits vorhandene Clients mit Protokoll 3 bleiben lauffähig. DepotSchlopf bindet den neuen Weg direkt ein. Das frühere Beispiel papier ist ab r16 entfernt.
+Der [Vertrag für Protokoll 4](DIENST.md) beschreibt die vier Aufrufe für einen getrennten Modellprozess. Bereits vorhandene Clients mit Protokoll 3 bleiben lauffähig. DepotSchlopf verwendet inzwischen TENTAKEL.
