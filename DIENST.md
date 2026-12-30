@@ -1,3 +1,5 @@
+Den aktuellen Einstieg und die Grenzen der historischen Beschreibungen erklärt der [API-Vertrag](API.md).
+
 Für Transport 5 gilt [TENTAKEL 1.1](TENTAKEL.md). Die folgenden Angaben betreffen die bisherigen Protokolle.
 
 # r5 · Steuerleitung
