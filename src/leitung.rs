@@ -16,7 +16,7 @@ const FRIST: Duration = Duration::from_secs(3);
 pub enum Absage {
     /// Kein passender Dienst. Das Projekt arbeitet wie ohne GpuSchlopf weiter.
     Fehlt,
-    /// Speicher oder Modell ist vergeben.
+    /// Speicher oder Modell ist vergeben, oder die Leitung blieb besetzt.
     Belegt,
     /// Ein eiliger Auftrag wartet auf diese Karte.
     Vorrang,
@@ -24,7 +24,8 @@ pub enum Absage {
     Pause(Duration),
     /// Verbindung während der Arbeit verloren. Kein neues Paket beginnen.
     Verloren,
-    /// Aufruf in falscher Reihenfolge oder mit ungültigen Werten.
+    /// Aufruf in falscher Reihenfolge, ungültige Werte oder unklarer Zugang zum
+    /// Dienst. Kein Grund für einen Ausweichbetrieb.
     Ungueltig,
 }
 
@@ -44,18 +45,27 @@ pub fn kennung(digest: &str) -> Option<u64> {
 /// Verbindungen noch keine neue Instanz bereitgestellt hat.
 const BESETZT: i32 = 231;
 
+/// Nur was nachweislich nicht da ist, gilt als fehlender Dienst.
+fn zugang(e: &std::io::Error) -> Absage {
+    match e.raw_os_error() {
+        Some(BESETZT) => Absage::Belegt,
+        _ if e.kind() == std::io::ErrorKind::NotFound => Absage::Fehlt,
+        _ => Absage::Ungueltig,
+    }
+}
+
 /// Wiederholt nur bei besetzter Pipe, höchstens 200 ms und damit weit unter `FRIST`.
-fn oeffnen<T>(mut versuch: impl FnMut() -> std::io::Result<T>) -> Option<T> {
+fn oeffnen<T>(mut versuch: impl FnMut() -> std::io::Result<T>) -> Result<T, Absage> {
     for _ in 0..20 {
         match versuch() {
-            Ok(t) => return Some(t),
-            Err(e) if e.raw_os_error() == Some(BESETZT) => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(_) => return None,
+            Ok(t) => return Ok(t),
+            Err(e) => match zugang(&e) {
+                Absage::Belegt => std::thread::sleep(Duration::from_millis(10)),
+                absage => return Err(absage),
+            },
         }
     }
-    None
+    Err(Absage::Belegt)
 }
 
 fn ms(d: Duration) -> u64 {
@@ -116,17 +126,16 @@ impl Platz {
             return Err(Absage::Ungueltig);
         }
         let adresse =
-            std::fs::read_to_string(heim.join(".gpuschlopf/adresse")).map_err(|_| Absage::Fehlt)?;
+            std::fs::read_to_string(heim.join(".gpuschlopf/adresse")).map_err(|e| zugang(&e))?;
         // Nur der eigene Rechner. Ein fremder Pfad in der Datei darf nicht hinausführen.
         if !adresse
             .strip_prefix("gpuschlopf-")
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         {
-            return Err(Absage::Fehlt);
+            return Err(Absage::Ungueltig);
         }
         let pfad = format!(r"\\.\pipe\{adresse}");
-        let leitung =
-            oeffnen(|| File::options().read(true).write(true).open(&pfad)).ok_or(Absage::Fehlt)?;
+        let leitung = oeffnen(|| File::options().read(true).write(true).open(&pfad))?;
         Self::ueber(leitung, groessen, modell, projekt, ms(erneut))
     }
 
@@ -304,13 +313,25 @@ fn besetzte_leitung_kurz_wiederholen() {
         }
         Ok(n)
     });
-    assert_eq!(ok, Some(3));
-    // Dauerhaft besetzt oder ein anderer Fehler: kein Dienst.
-    assert_eq!(oeffnen::<()>(|| Err(besetzt())), None);
+    assert_eq!(ok, Ok(3));
+    // Dauerhaft besetzt heißt, der Dienst läuft.
     let mut n = 0;
-    let fehlt = oeffnen::<()>(|| {
+    let voll = oeffnen::<()>(|| {
         n += 1;
-        Err(std::io::ErrorKind::NotFound.into())
+        Err(besetzt())
     });
-    assert_eq!((fehlt, n), (None, 1));
+    assert_eq!((voll, n), (Err(Absage::Belegt), 20));
+    // Nur eine fehlende Leitung erlaubt den Betrieb ohne Dienst.
+    for (art, absage) in [
+        (std::io::ErrorKind::NotFound, Absage::Fehlt),
+        (std::io::ErrorKind::PermissionDenied, Absage::Ungueltig),
+        (std::io::ErrorKind::Other, Absage::Ungueltig),
+    ] {
+        let mut n = 0;
+        let r = oeffnen::<()>(|| {
+            n += 1;
+            Err(art.into())
+        });
+        assert_eq!((r, n), (Err(absage), 1));
+    }
 }

@@ -42,6 +42,15 @@ fn anfragen(heim: &Path, mib: &[u64]) -> Result<Platz, Absage> {
 fn lauf_absturz_und_fehlender_dienst() {
     let heim = ordner("leitung");
     assert!(matches!(Platz::anfragen(&heim, &[1]), Err(Absage::Fehlt)));
+    // Eine unbrauchbare Adresse belegt keinen fehlenden Dienst.
+    let ort = heim.join(".gpuschlopf");
+    std::fs::create_dir_all(&ort).unwrap();
+    std::fs::write(ort.join("adresse"), r"..\fremd").unwrap();
+    assert!(matches!(
+        Platz::anfragen(&heim, &[1]),
+        Err(Absage::Ungueltig)
+    ));
+    std::fs::remove_file(ort.join("adresse")).unwrap();
     let (dir, _dienst) = dienst(&heim);
 
     // Regulärer Lauf.
