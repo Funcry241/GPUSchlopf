@@ -69,6 +69,13 @@ with tempfile.TemporaryDirectory() as tmp:
         finally:
             dienst.kill()
     subprocess.run([sys.executable, "-X", "utf8", root / "tests/mock/wirt.py", exe], check=True, env=env, timeout=100)
+    # Nur die unveränderten Release-Quellen dürfen den Commit tragen.
+    if os.environ.get("GITHUB_SHA"):
+        probe = Path(tmp) / "stand"
+        probe.mkdir()
+        shutil.copy(root / "blood/wirt.blood", probe)
+        subprocess.run([sys.executable, root / "Tray/stand.py", root / "blood", probe], check=True)
+        assert "Git-Commit: " + os.environ["GITHUB_SHA"][:12] in (probe / "wirt.blood").read_text(encoding="utf-8")
     test = root / "target/mock/paket"
     subprocess.run(["cmd", "/d", "/c", root / "Tray/paket.cmd", quelle, test], check=True)
     subprocess.run([sys.executable, "-X", "utf8", root / "tests/mock/einrichten.py", test, exe], check=True, env=env, timeout=1200)

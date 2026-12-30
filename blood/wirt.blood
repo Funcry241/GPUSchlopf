@@ -12,7 +12,9 @@ fn Kern.beantwortet(mut k: Kern) {
 }
 
 fn Kern.ansicht(k: Kern) -> str needs { std.sys.Fs, std.sys.Clock, Sys } {
-    k.buch.tray_zeile(k.schau, (std.sys.Clock.now() - k.schau_ns) / 1_000_000)
+    let stand = k.buch.tray_zeile(k.schau, (std.sys.Clock.now() - k.schau_ns) / 1_000_000)
+    stand.push("||Dienst: r${dienst_revision()} · Blood|Git-Commit: unbekannt")
+    stand
 }
 
 /// Beendet den Dienst nur ohne offene Zusagen, Plätze, Aufträge und Antworten.
