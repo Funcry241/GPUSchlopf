@@ -51,6 +51,8 @@ Vier Aufrufe in src/leitung.rs, nur std, ohne unsafe und ohne neue Abhängigkeit
 
 Status 1 falsche Reihenfolge, 2 belegt, 3 Pause mit Wartezeit in ms, 4 Karte räumen (Vorrang oder Kühlpause). Rahmen 14 meldet intern das Prozessende. Status 2 bei anfragen heißt auch: Gerade passt keine Karte, etwa weil der Treiber keine Gerätekennung oder keinen Speicherwert liefert oder die Größe die Karte übersteigt. Ein Projekt fragt deshalb erst beim nächsten regulären Anlass erneut und nicht in einer Schleife.
 
+Beim Verbinden unterscheidet leitung.rs drei Fälle. Fehlt heißt, Adresse oder Leitung sind nicht vorhanden, nur dann darf das Projekt ohne Dienst arbeiten. Belegt heißt, der Dienst läuft und die Leitung blieb 200 ms lang besetzt. Ungueltig heißt, der Zugang ist verweigert oder die Adresse unbrauchbar, dann den Lauf abbrechen.
+
 - Speicher gilt je Lauf, Rechenzeit je Schritt. Laden, Prüfen und Pausen zwischen den Schritten verbrauchen keine Rechenzeit, sofern sie außerhalb von rechnen und fertig liegen.
 - Vor jedem Schritt bucht der Dienst die volle gewährte Zeit. fertig ersetzt sie durch die gemessene Dauer. Für Zusatzzeit siehe r13. Der Dienst kürzt den Wunsch auf die Restzeit und lehnt unterhalb der Mindestzeit mit genauer Wartezeit ab.
 - Ohne gemeldeten Modellprozess gibt es keine Rechenzeit. Stirbt der Client vorher, ist deshalb nichts geladen und der Platz sofort frei. Danach gilt allein das vom Dienst geprüfte Ende der Prozessgruppe. Eine eigene Rückgabe entfällt, Trennen genügt.
